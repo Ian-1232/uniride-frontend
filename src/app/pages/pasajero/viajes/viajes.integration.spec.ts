@@ -600,11 +600,47 @@ describe('Passenger trips REST integration', () => {
     flushList([]);
     expect(text()).not.toContain('Solicitud cancelada correctamente');
   });
-  it('never wires accepted requests to whole-trip cancellation', async () => {
+  it('cancels the accepted request, refreshes the context and reloads My Trips', async () => {
+    const context = TestBed.inject(ViajePasajeroContextoService);
+    const aceptada = { ...solicitudFixture, estado: 'ACEPTADA' as const };
+    const cancelada = { ...aceptada, estado: 'CANCELADA' as const };
+    context.seleccionar({
+      viaje: desdeBusqueda(busquedaFixture),
+      solicitud: aceptada,
+      consulta: { historial: false, estado: 'ACEPTADA', page: 0, size: 10 },
+    });
     await render('/pasajero/viajes/74');
-    flushList([{ ...solicitudFixture, estado: 'ACEPTADA' }]);
-    expect(text()).not.toContain('Cancelar solicitud');
+    flushList([aceptada]);
+    expect(text()).not.toContain('Cancelar viaje completo');
     expect(text()).not.toContain('Unirse al viaje');
+    click('Cancelar participación');
+    await harness.fixture.whenStable();
+    expect(dialogRoot().textContent).toContain(
+      'Se liberará tu cupo y el viaje continuará programado.',
+    );
+    click('Confirmar cancelación', dialogRoot());
+    const cancel = req(cancelUrl);
+    expect(cancel.request.method).toBe('PUT');
+    cancel.flush(cancelada);
+    await harness.fixture.whenStable();
+    const reload = req(listUrl);
+    expect(reload.request.params.has('estado')).toBe(false);
+    reload.flush({ solicitudes: pageFixture([cancelada]), mensaje: null });
+    harness.detectChanges();
+    expect(context.obtener(74)?.solicitud?.estado).toBe('CANCELADA');
+    expect(context.obtener(74)?.viaje.estado).toBe('PROGRAMADO');
+    expect(text()).toContain('Participación cancelada correctamente.');
+    expect(text()).toContain('Cancelada');
+    expect(text()).toContain('Ocupación no informada');
+    http.expectNone('/api/viajes/74/cancelar');
+    await harness.navigateByUrl('/pasajero/viajes/mis-viajes');
+    flushList([cancelada]);
+    expect(text()).toContain('Cancelada');
+  });
+  it('does not offer cancellation for trips whose scheduled departure passed', async () => {
+    await render('/pasajero/viajes/74');
+    flushList([{ ...solicitudFixture, estado: 'ACEPTADA', fecha: '2020-01-01' }]);
+    expect(text()).not.toContain('Cancelar participación');
     http.expectNone((r) => r.method === 'PUT');
   });
   it('clears ephemeral selected details when the authenticated session changes', () => {

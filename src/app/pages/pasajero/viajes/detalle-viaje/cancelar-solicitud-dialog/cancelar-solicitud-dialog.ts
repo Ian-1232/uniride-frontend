@@ -5,6 +5,7 @@ import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/materia
 import { finalize } from 'rxjs';
 import { SolicitudesPasajeroService } from '../../../../../core/services/solicitudes-pasajero.service';
 import { ReportesStatePanel } from '../../../../reportes/shared/reportes-state-panel/reportes-state-panel';
+import { segundosParaSalida } from '../../../../../core/models/coordinacion.models';
 import { SolicitudRespuesta } from '../../../../../core/models/viajes.models';
 import { pasajeroError } from '../../shared/pasajero-query';
 export interface CancelacionResultado {
@@ -19,6 +20,7 @@ export interface CancelacionResultado {
 })
 export class CancelarSolicitudDialog {
   protected readonly solicitud = inject<SolicitudRespuesta>(MAT_DIALOG_DATA);
+  protected readonly aceptada = this.solicitud.estado === 'ACEPTADA';
   private readonly ref = inject(MatDialogRef<CancelarSolicitudDialog, CancelacionResultado>);
   private readonly service = inject(SolicitudesPasajeroService);
   private readonly destroyRef = inject(DestroyRef);
@@ -32,7 +34,13 @@ export class CancelarSolicitudDialog {
     if (!this.busy()) this.ref.close({ refrescar: true });
   }
   protected confirmar(): void {
-    if (this.busy() || this.missing() || this.solicitud.estado !== 'PENDIENTE') return;
+    if (this.busy() || this.missing() || (!this.aceptada && this.solicitud.estado !== 'PENDIENTE'))
+      return;
+    if (!(segundosParaSalida(this.solicitud) > 0)) {
+      this.error.set('La hora de salida ya pasó. Actualiza los datos del viaje.');
+      this.missing.set(true);
+      return;
+    }
     this.busy.set(true);
     this.error.set('');
     this.ref.disableClose = true;
@@ -46,7 +54,18 @@ export class CancelarSolicitudDialog {
         }),
       )
       .subscribe({
-        next: (solicitud) => this.ref.close({ solicitud }),
+        next: (solicitud) => {
+          if (
+            solicitud?.estado === 'CANCELADA' &&
+            solicitud.id === this.solicitud.id &&
+            solicitud.viajeId === this.solicitud.viajeId
+          ) {
+            this.ref.close({ solicitud });
+          } else {
+            this.error.set('No se pudo verificar la cancelación. Actualiza los datos.');
+            this.missing.set(true);
+          }
+        },
         error: (error: HttpErrorResponse) => {
           this.error.set(pasajeroError(error));
           this.missing.set(error.status === 404);

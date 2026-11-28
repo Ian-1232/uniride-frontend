@@ -1,0 +1,85 @@
+@if (semana(); as calendario) {
+  <div class="vistas" role="group" aria-label="Vista del horario académico">
+    <button
+      type="button"
+      class="ur-button ur-button--secondary"
+      [attr.aria-pressed]="vista() === 'semana'"
+      (click)="vista.set('semana')"
+    >
+      Semana
+    </button>
+    <button
+      type="button"
+      class="ur-button ur-button--secondary"
+      [attr.aria-pressed]="vista() === 'lista'"
+      (click)="vista.set('lista')"
+    >
+      Lista
+    </button>
+  </div>
+
+  @if (vista() === 'semana') {
+    <div
+      class="calendario-scroll"
+      tabindex="0"
+      role="region"
+      aria-label="Semana del horario académico, con desplazamiento horizontal"
+    >
+      <div class="calendario" [style.--horas]="calendario.horas.length - 1">
+        <div class="eje">
+          <div class="dia">Hora</div>
+          <div class="marcas">
+            @for (marca of calendario.horas; track marca) {
+              <span>{{ marca }}</span>
+            }
+          </div>
+        </div>
+        @for (dia of calendario.dias; track dia.dia) {
+          <div class="columna" role="group" [attr.aria-label]="dia.dia">
+            <div class="dia">{{ dia.dia }}</div>
+            <div class="franja">
+              @for (bloque of dia.bloques; track bloque.curso.id) {
+                <div
+                  class="curso"
+                  [attr.data-color]="bloque.color"
+                  [style.top.%]="bloque.inicio"
+                  [style.height.%]="bloque.duracion"
+                  [style.left.%]="(100 * bloque.carril) / dia.carriles"
+                  [style.width.%]="100 / dia.carriles"
+                  [title]="
+                    bloque.curso.nombre +
+                    ' · ' +
+                    hora(bloque.curso.horaInicio) +
+                    '–' +
+                    hora(bloque.curso.horaFin)
+                  "
+                >
+                  <strong>{{ bloque.curso.nombre }}</strong>
+                  <span>{{ hora(bloque.curso.horaInicio) }}–{{ hora(bloque.curso.horaFin) }}</span>
+                </div>
+              }
+            </div>
+          </div>
+        }
+      </div>
+    </div>
+  } @else {
+    <div class="lista">
+      @for (dia of dias(); track dia.dia) {
+        @if (dia.cursos.length) {
+          <section [attr.aria-label]="dia.dia">
+            <h4>{{ dia.dia }}</h4>
+            <ul>
+              @for (curso of dia.cursos; track curso.id) {
+                <li>
+                  <strong>{{ curso.nombre }}</strong>
+                  <span>{{ hora(curso.horaInicio) }}–{{ hora(curso.horaFin) }}</span>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+      }
+    </div>
+  }
+}

@@ -12,7 +12,7 @@ Se revisaron en `development` del backend los controladores, servicios y DTO de 
 
 1. **No existe GET individual de viaje para pasajeros.** ViajeController ofrece listado de viajes por ruta y solicitudes recibidas para CONDUCTOR, y sugerencia de contribución para PASAJERO; ninguno equivale a un detalle completo por ID. SolicitudRespuesta permite recuperar origen, destino, fecha, hora y estado de la solicitud, pero no conductor, ocupación ni estado actual del viaje. No se inventará GET `/api/viajes/{id}` ni se recorrerán indefinidamente páginas para simularlo. Se usará contexto temporal proveniente de respuestas reales y recuperación paginada acotada de solicitudes propias, con alternativa de búsqueda cuando falte detalle.
 2. **Capacidad no equivale a cupos libres.** BusquedaRespuesta.capacidadMaxima es capacidad total. No se conoce la ocupación. `puntosReferencia` tampoco garantiza un punto de encuentro exacto: se etiquetará como referencias de ruta.
-3. **Cancelar solicitud no cancela viaje.** Solo se conectará PUT `/api/solicitudes/{solicitudId}/cancelar` después de confirmación. PUT `/api/viajes/{viajeId}/cancelar` puede cancelar el viaje completo y generar penalidades; queda fuera hasta confirmación funcional específica.
+3. **Cancelación individual.** El pasajero usa PUT `/api/solicitudes/{solicitudId}/cancelar` para retirar una solicitud pendiente o una participación aceptada. El conductor propietario gestiona la cancelación global.
 4. **Método de compensación opcional.** GET `/api/metodos-compensacion` obtiene los de la sesión sin una restricción de rol en ese controlador. El POST de solicitud admite método null; se reutilizará ese GET aun cuando la pantalla de gestión de métodos esté reservada al conductor por los guards actuales.
 
 Mínima mejora recomendada al backend, sin implementarla: GET de detalle por ID para PASAJERO con datos autorizados del viaje, estado actual, ocupación/cupos disponibles y estado/ID de la solicitud propia. Evitaría contexto temporal y búsquedas acotadas en solicitudes para las recargas directas.
@@ -99,9 +99,11 @@ El registro de una solicitud y su cancelación se confirman solamente después d
 
 El diálogo existente conserva campos y diseño. Carga métodos propios con el servicio ya integrado. La preferencia es obligatoria y el método es opcional. Si falla el GET de métodos, se ofrece reintentarlo y sigue siendo posible enviar con null. Ante error de POST se mantiene abierto y conserva los valores. Mientras escribe deshabilita el formulario, botones y cierre por escape/backdrop; no hay POST simultáneos.
 
-Solo una solicitud PENDIENTE puede ofrecer cancelación. El nuevo diálogo pide confirmación explícita, explica que cancela la solicitud y utiliza su ID. Cerrar o pulsar Conservar solicitud no emite PUT. Mientras opera impide repeticiones. Ante 409/error mantiene el registro y permite reintento; ante 404 ofrece actualizar datos. La disponibilidad temporal y la propiedad se verifican nuevamente en Spring Boot.
+El detalle ofrece «Cancelar solicitud» si está `PENDIENTE` y «Cancelar participación» si está `ACEPTADA`. Ambas exigen salida futura y, cuando se conoce el estado del viaje, que figure `PROGRAMADO`. Spring verifica la propiedad, el estado y la hora de salida al recibir el PUT con el ID de la solicitud.
 
-Una solicitud ACEPTADA no habilita cancelación del viaje completo. Esa acción afectaría a participantes y penalidades y queda pendiente de definición funcional. Nunca se llama PUT `/api/viajes/{id}/cancelar` desde este módulo.
+Al cancelar una participación aceptada, el backend libera su cupo y rechaza el acuerdo de compensación asociado. El viaje sigue programado y la operación individual no genera una penalidad. La UI actualiza el contexto con `SolicitudRespuesta` y vuelve a consultar sin el filtro anterior. Si la API del pasajero carece de la cifra de ocupación, la interfaz indica que no está informada.
+
+Cerrar el diálogo conserva la solicitud. El PUT en curso bloquea envíos repetidos. Ante un conflicto se conserva el registro y se ofrece reintentar. Ante un 404 se ofrece actualizar los datos.
 
 El historial usa el endpoint específico; puede solaparse con el resumen, ya que este último no filtra automáticamente todos los registros antiguos. La vista Historial siempre es de solo lectura y muestra únicamente las penalidades devueltas para la cuenta autenticada.
 
@@ -198,7 +200,7 @@ No se ejecutaron pruebas manuales contra datos reales. Los siguientes pasos pued
 10. Elegir DINERO/GASOLINA/FAVOR y, opcionalmente, mensaje y método propio. Enviar y revisar POST `/api/solicitudes/viajes/{viajeId}`, sin userId. El método puede ser null. Confirmar 201 y luego GET de actualización antes de examinar el estado persistido.
 11. Abrir `/pasajero/viajes/mis-viajes` y comprobar GET resumen y la solicitud creada. Probar filtros de estado y paginación con datos existentes; se distinguen PENDIENTE, ACEPTADA, RECHAZADA y CANCELADA.
 12. En detalle de una PENDIENTE, abrir Cancelar solicitud y primero elegir Conservar solicitud: no debe haber PUT. Después confirmar explícitamente y comprobar PUT `/api/solicitudes/{solicitudId}/cancelar`, HTTP 200 y relectura. El ID debe ser el de la solicitud, aunque difiera del viaje.
-13. Una ACEPTADA no debe ofrecer cancelar el viaje completo. No se invoca `/api/viajes/{id}/cancelar`. Un rechazo/cancelación se representa conforme a su estado real.
+13. Para una ACEPTADA, elige «Cancelar participación» y confirma. Comprueba el PUT individual, la solicitud `CANCELADA` y la relectura en Mis viajes. En la cuenta del conductor, verifica que el viaje siga programado y que se haya liberado un cupo.
 14. Probar un duplicado si el backend permite reproducirlo (otra pestaña/datos de validación): ante 409, no hay éxito falso y se conservan valores del diálogo. Probar un recurso inexistente y errores 400/403 controlados.
 15. Cambiar a Historial. Revisar GET `/api/solicitudes/historial`, paginación, estado real del viaje y penalidades propias. Sus detalles no permiten escribir.
 16. Recargar `/pasajero/viajes/{idReal}`. Si una solicitud propia permite recuperar el registro en la primera página, comprobar campos reales y ausencia de conductor/cupos inventados. Si no hay registro recuperable, comprobar las alternativas de búsqueda/Mis viajes. No debe aparecer un GET individual inexistente.
@@ -221,7 +223,6 @@ No se ejecutaron pruebas manuales contra datos reales. Los siguientes pasos pued
 - No hay ocupación real/cupos libres en BusquedaRespuesta. El backend sigue comprobando cupos al registrar la solicitud.
 - SolicitudRespuesta no incluye estado actual del viaje ni conductor. Las solicitudes antiguas pueden rechazar una cancelación pendiente con 409; no se duplican todas esas reglas temporales en frontend.
 - El pasajero puede seleccionar métodos propios existentes, pero su pantalla de gestión sigue protegida por conductorGuard. No se cambian roles ni guards para sortearlo. Null es válido en el POST.
-- La cancelación de viaje aceptado queda pendiente de confirmación funcional por su impacto global y penalidades.
 - Las pruebas automatizadas prueban el contrato con HTTP simulado. No acreditan conectividad local ni comportamiento visual en un navegador real; esas pruebas manuales quedan pendientes.
 
 ## Estado de entrega

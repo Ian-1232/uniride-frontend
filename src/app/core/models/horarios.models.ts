@@ -107,3 +107,26 @@ export function diaCurso(value: string): string {
       .toLowerCase();
   return DIAS_CURSO.find((d) => normalize(d) === normalize(value)) ?? value;
 }
+
+export function agruparCursos(cursos: readonly CursoRespuesta[]) {
+  const nombres: readonly string[] = [
+    ...DIAS_CURSO,
+    ...new Set(
+      cursos
+        .map((c) => diaCurso(c.dia))
+        .filter((d) => !(DIAS_CURSO as readonly string[]).includes(d)),
+    ),
+  ];
+  return nombres.map((nombre) => ({
+    dia: nombre,
+    cursos: cursos
+      .filter((c) => diaCurso(c.dia) === nombre)
+      .slice()
+      .sort(
+        (a, b) =>
+          segundosHora(a.horaInicio) - segundosHora(b.horaInicio) ||
+          segundosHora(a.horaFin) - segundosHora(b.horaFin) ||
+          a.id - b.id,
+      ),
+  }));
+}

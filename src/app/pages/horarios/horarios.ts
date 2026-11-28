@@ -1,4 +1,4 @@
-import { agruparCursos, AvisoConflictos, conflictosImportacion } from './horarios-conflictos';
+import { AvisoConflictos, conflictosImportacion } from './horarios-conflictos';
 import { ConflictosHorarioDialog } from './conflictos-horario-dialog/conflictos-horario-dialog';
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
@@ -30,6 +30,7 @@ import {
   ArchivoRespuesta,
   CursoRequest,
   CursoRespuesta,
+  agruparCursos,
   DIAS_CURSO,
   diaCurso,
   diaCursoValido,

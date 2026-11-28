@@ -384,3 +384,47 @@ Frontend (repo Angular):
   voz uniforme, se añade TTS de servidor en la fase 2.
 - `textoHablado` puede contener el aviso «escribir “sí”» generado por Java; es comprensible
   en voz, aunque una fase posterior puede adaptar ese texto al modo voz.
+
+## 12. Resultados visuales del agente
+
+El frontend consume los resultados estructurados del commit de backend
+`2177148bf61444287b327f5624294e822096bc39` del [PR #68](https://github.com/pollitoconpapass/uniride-spring-backend/pull/68).
+El chat de texto y `VozChatRespuesta.respuesta` pasan por el mismo procesamiento. Cada
+tarjeta pertenece al mensaje que la originó. Se conservan la transcripción y `textoHablado`.
+
+- **Historial PDF.** `prepararDescargaHistorialPdf` devuelve `nombreArchivo`,
+  `urlDescarga`, `desde`, `hasta`, `tipo` y `mensaje`. Las fechas opcionales son ISO
+  de calendario y `tipo` admite `todos`, `conductor` o `pasajero`. Angular comprueba
+  la ruta, el nombre y los filtros del descriptor. `ReportesService.exportarHistorial()`
+  construye el GET a partir de los filtros validados. El interceptor añade el Bearer
+  a `GET /api/historial/pdf`.
+- **Descarga.** El asistente y la exportación manual comparten la comprobación de Blob,
+  MIME, firma `%PDF-`, nombre seguro y errores. Se revoca el Object URL después del clic.
+  El botón evita duplicados durante la generación. El estado de éxito indica que el
+  navegador inició la descarga. Los cambios de sesión o rol invalidan los resultados en curso.
+- **Horario.** `consultarMisHorarios` devuelve `items`, `pagina`, `tamano`, `total`
+  y `hayMas`. `HorarioSemanal` usa CSS Grid con siete columnas y coloca los bloques
+  según los segundos de inicio y duración. Los cursos que coinciden en el mismo día y
+  hora ocupan carriles independientes. La vista Lista usa los mismos datos agrupados.
+  La tarjeta avisa si se omitieron cursos inválidos o duplicados.
+- **Paginación.** La respuesta de horario carece del filtro por día. «Ver semana completa»
+  amplía explícitamente una consulta parcial mediante `HorariosService.listarTodos()`.
+  Si la carga falla, conserva el parcial. Las cifras de viajes, rutas y métodos se presentan
+  junto al grupo al que corresponden. «Ver más» requiere una única consulta paginable en
+  el turno vigente para continuar con el contexto correcto.
+- **Cancelación manual.** El pasajero puede retirar solicitudes pendientes y aceptadas
+  desde el diálogo individual. Véase [Integración de viajes del pasajero](integracion-viajes-pasajero.md#solicitar-y-cancelar).
+
+### Validación de esta integración
+
+Pasaron `npm.cmd run build` y `git diff --check`. La suite
+`npm.cmd test -- --watch=false` con `VITEST_MAX_WORKERS=4` aprobó 749 pruebas en
+35 archivos. Las pruebas usan HTTP simulado para verificar PDF, horarios, voz,
+paginación, cancelaciones y exportación manual.
+
+En Chromium se verificaron la cuadrícula, la lista, el estado vacío y la tarjeta PDF
+a 1280 × 900 y 390 × 844. La página mantuvo su ancho y el eje de horas permaneció visible al
+desplazar la cuadrícula en móvil. Con una API simulada se comprobó el Bearer y se
+compararon los bytes del PDF descargado con los bytes enviados por la respuesta.
+La integración real queda pendiente de la configuración local de Groq y de cuentas
+de prueba autorizadas.

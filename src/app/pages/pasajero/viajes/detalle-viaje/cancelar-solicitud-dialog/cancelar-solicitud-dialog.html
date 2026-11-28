@@ -1,9 +1,13 @@
-<h2 mat-dialog-title>Cancelar solicitud</h2>
+<h2 mat-dialog-title>{{ aceptada ? 'Cancelar participación' : 'Cancelar solicitud' }}</h2>
 <mat-dialog-content
   ><p>{{ solicitud.origen }} → {{ solicitud.destino }}</p>
-  <p>Esta acción cancela solo tu solicitud pendiente. No cancela el viaje completo.</p>
+  @if (aceptada) {
+    <p>Se liberará tu cupo y el viaje continuará programado.</p>
+  } @else {
+    <p>Se retirará tu solicitud pendiente y el viaje continuará programado.</p>
+  }
   @if (busy()) {
-    <p role="status">Cancelando solicitud...</p>
+    <p role="status">{{ aceptada ? 'Cancelando participación…' : 'Cancelando solicitud…' }}</p>
   }
   @if (error()) {
     <app-reportes-state-panel
@@ -21,7 +25,7 @@
     [disabled]="busy()"
     (click)="cancelar()"
   >
-    Conservar solicitud
+    {{ aceptada ? 'Conservar participación' : 'Conservar solicitud' }}
   </button>
   @if (missing()) {
     <button class="ur-button" type="button" (click)="actualizar()">Actualizar datos</button>

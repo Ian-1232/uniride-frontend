@@ -182,6 +182,39 @@
   white-space: pre-wrap;
 }
 
+.burbuja--horario {
+  width: min(100%, 50rem);
+  max-width: calc(100% - 44px);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pdf,
+.horario {
+  gap: var(--ur-space-12);
+}
+
+.pdf h3,
+.horario h3 {
+  margin: 0;
+  font-size: var(--ur-type-body-size);
+  font-weight: var(--ur-font-weight-bold);
+}
+
+.pdf-encabezado {
+  display: flex;
+  align-items: center;
+  gap: var(--ur-space-12);
+}
+
+.pdf mat-icon {
+  flex-shrink: 0;
+  color: var(--ur-color-primary);
+}
+
+.semana-completa {
+  justify-self: start;
+}
+
 .mensaje--usuario .burbuja {
   max-width: min(560px, 100%);
   border-color: var(--ur-color-primary);

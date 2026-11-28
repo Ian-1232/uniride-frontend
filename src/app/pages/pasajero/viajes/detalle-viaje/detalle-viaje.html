@@ -131,17 +131,7 @@
           [disabled]="dialogOpen()"
           (click)="cancelRequest()"
         >
-          Cancelar solicitud
-        </button>
-      }
-      @if (canCancelTrip()) {
-        <button
-          class="ur-button ur-button--destructive"
-          type="button"
-          [disabled]="dialogOpen()"
-          (click)="cancelTrip()"
-        >
-          Cancelar viaje completo
+          {{ solicitud()?.estado === 'ACEPTADA' ? 'Cancelar participación' : 'Cancelar solicitud' }}
         </button>
       }
       <button
