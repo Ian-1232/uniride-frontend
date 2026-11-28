@@ -24,14 +24,14 @@ seguir ejecutando el mismo backend que adjuntaste.
 - US17: confirmación del viaje; se respeta la respuesta `409` que puede dejarlo
   `VENCIDO` cuando se confirma fuera de plazo.
 - Ciclo del viaje: iniciar y completar con las operaciones existentes.
-- US18: cancelación por el conductor y por un pasajero con solicitud aceptada,
-  con confirmación explícita y aviso de la penalidad estimada.
+- US18 contempla la cancelación global por el conductor propietario, con
+  confirmación explícita y aviso de penalidad estimada.
 - Después de una acción exitosa se consultan nuevamente los estados y cupos.
   Ante un error no se simula éxito ni se sustituyen los datos por ejemplos.
 
-El flujo de retirar solo una solicitud pendiente del pasajero se conserva y es
-independiente de cancelar el viaje completo. La cancelación del viaje completo
-cancela el viaje de todos los involucrados, como ya implementa el backend.
+El PR #68 actualizó el flujo del pasajero. El pasajero puede cancelar su solicitud
+pendiente o aceptada y libera el cupo si lo tenía reservado. Véase
+[Integración de viajes del pasajero](integracion-viajes-pasajero.md#solicitar-y-cancelar).
 
 ## Cómo se resolvió sin cambiar el backend
 
@@ -101,8 +101,7 @@ Las rutas de la siguiente tabla son relativas a la carpeta raíz del frontend.
 | `src/app/pages/conductor/viajes/solicitudes/solicitudes.css` | Modificado. Ajusta la presentación del listado conectado y su selección. |
 | `src/app/pages/conductor/viajes/solicitudes/solicitudes.html` | Modificado. Renderiza los usuarios, estados y cupos del backend; añade filtros y selección para rechazos múltiples. |
 | `src/app/pages/conductor/viajes/solicitudes/solicitudes.ts` | Modificado. Consulta el viaje y las solicitudes por estado/página; recarga al resolver una acción y limpia la selección. |
-| `src/app/pages/pasajero/viajes/detalle-viaje/cancelar-viaje-dialog/cancelar-viaje-dialog.ts` | Nuevo. Nuevo diálogo para cancelar el viaje completo por el pasajero aceptado, con estimación y validación del backend al confirmar. |
-| `src/app/pages/pasajero/viajes/detalle-viaje/detalle-viaje.html` | Modificado. Añade la acción de cancelación del viaje completo para solicitudes aceptadas fuera del historial. |
+| `src/app/pages/pasajero/viajes/detalle-viaje/detalle-viaje.html` | Muestra la cancelación individual para solicitudes pendientes y aceptadas fuera del historial. |
 | `src/app/pages/pasajero/viajes/detalle-viaje/detalle-viaje.ts` | Modificado. Abre el diálogo de cancelación y vuelve a consultar la solicitud después de la respuesta real. |
 
 ## Validación realizada
@@ -140,9 +139,9 @@ las pruebas de navegación de `app.spec.ts` se conserva.
    o rechaza. Comprueba el cupo actualizado y recarga para comprobar persistencia.
 7. Usa **Gestionar viaje** para confirmar, iniciar a partir de la salida,
    completar desde `EN_PROGRESO` o cancelar un viaje programado.
-8. Como pasajero aceptado, abre **Mis viajes → Detalle del viaje → Cancelar viaje
-   completo**. La ventana explica que afectará a todos los involucrados y muestra
-   la penalidad estimada antes de enviar el PUT.
+8. Como pasajero aceptado, abre **Mis viajes → Detalle del viaje → Cancelar
+   participación**. Confirma y consulta el viaje desde la cuenta del conductor
+   para verificar el cupo liberado y su estado programado.
 
 ## Límites y reglas del contrato
 
@@ -152,8 +151,8 @@ orientativa utiliza la hora del equipo y la salida interpretada en
 `horas`, `estado`, `confirmado`, `aceptada` y `rechazos` no cambian datos reales.
 
 El listado de solicitudes del pasajero no informa todos los datos del estado
-actual del viaje. Su botón de cancelación se ofrece para una solicitud aceptada
-fuera del historial; el backend comprueba que el viaje siga programado al
+actual del viaje. Su botón de cancelación se ofrece para una solicitud pendiente
+o aceptada fuera del historial con salida futura. El backend comprueba que el viaje siga programado al
 confirmar. Si ya inició, se muestra el conflicto sin simular una cancelación.
 
 El motivo se limita a 255 caracteres para ajustarse a la columna existente.

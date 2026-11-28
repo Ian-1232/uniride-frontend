@@ -1,7 +1,7 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { TimeoutError, throwError } from 'rxjs';
 import { CampoAclaracion } from '../../core/models/aclaracion.models';
 import {
@@ -25,6 +25,7 @@ import {
 import { AgenteService } from '../../core/services/agente.service';
 import { AgenteVozService } from '../../core/services/agente-voz.service';
 import { AuthService } from '../../core/services/auth.service';
+import { jwtInterceptor } from '../../core/interceptors/jwt.interceptor';
 import { Asistente } from './asistente';
 
 describe('Asistente', () => {
@@ -33,7 +34,11 @@ describe('Asistente', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [Asistente],
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(withInterceptors([jwtInterceptor])),
+        provideHttpClientTesting(),
+      ],
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
   });
@@ -1611,4 +1616,512 @@ describe('Asistente', () => {
   async function esperar(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve));
   }
+
+  describe('Resultados visuales', () => {
+    const curso = {
+      id: 12,
+      nombre: 'Ingeniería de Software y Arquitectura de Sistemas Distribuidos',
+      dia: 'Lunes',
+      horaInicio: '08:30:30',
+      horaFin: '10:00:30',
+    };
+    const ruta = {
+      rutaId: 4,
+      origen: 'Surco',
+      destino: 'UPC',
+      puntosReferencia: null,
+      zonasSinParada: null,
+      capacidadMaxima: 3,
+      estado: 'ACTIVA' as const,
+    };
+    const viaje = {
+      viajeId: 74,
+      rutaId: 4,
+      origen: 'Surco',
+      destino: 'UPC',
+      dia: 'Jueves',
+      fecha: '2027-01-01',
+      hora: '08:00:00',
+      puntosReferencia: null,
+      conductorNombre: null,
+      capacidadMaxima: 3,
+      estado: 'PROGRAMADO' as const,
+      estadoSolicitud: 'ACEPTADA' as const,
+    };
+    const endpoint = '/api/historial/pdf';
+    const horario = (items: readonly unknown[], total = items.length, tamano = 10) => ({
+      tipo: 'consultarMisHorarios',
+      datos: { items, total, tamano, pagina: 0, hayMas: total > tamano },
+    });
+    const pdf = (datos: Record<string, unknown> = {}) => ({
+      tipo: 'prepararDescargaHistorialPdf',
+      datos: {
+        nombreArchivo: 'historial-viajes.pdf',
+        urlDescarga: endpoint + '?tipo=todos',
+        desde: null,
+        hasta: null,
+        tipo: 'todos',
+        ...datos,
+      },
+    });
+    const resultados = (
+      fixture: ComponentFixture<Asistente>,
+      ...items: ChatRespuesta['resultados']
+    ) => preguntar(fixture, 'Consulta de prueba', respuesta({ resultados: items }));
+    const botonPdf = (fixture: ComponentFixture<Asistente>) => {
+      fixture.detectChanges();
+      return boton(fixture, 'Descargar PDF')!;
+    };
+    const requestPdf = () => http.expectOne((request) => request.url === endpoint);
+    const sesion = () => {
+      const auth = TestBed.inject(AuthService);
+      const token =
+        'header.' + btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 300 })) + '.firma';
+      auth.login({ correo: 'prueba@upc.edu.pe', contrasena: 'fixture' }).subscribe();
+      http.expectOne('/api/auth/login').flush({
+        token,
+        usuario: {
+          id: 10,
+          nombre: 'Prueba',
+          correo: 'prueba@upc.edu.pe',
+          rol: 'PASAJERO',
+          cuentaVerificada: true,
+        },
+      });
+      return { token, auth };
+    };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+      TestBed.inject(AuthService).clearSession();
+    });
+
+    it.each([
+      [pdf(), { tipo: 'todos' }, 'Historial completo', 'Ambos roles'],
+      [
+        pdf({ tipo: 'pasajero', urlDescarga: endpoint + '?tipo=pasajero' }),
+        { tipo: 'pasajero' },
+        'Historial completo',
+        'Como pasajero',
+      ],
+      [
+        pdf({
+          urlDescarga: endpoint + '?desde=2026-11-01&hasta=2026-11-30&tipo=conductor',
+          desde: '2026-11-01',
+          hasta: '2026-11-30',
+          tipo: 'conductor',
+        }),
+        { tipo: 'conductor', desde: '2026-11-01', hasta: '2026-11-30' },
+        'noviembre de 2026',
+        'Como conductor',
+      ],
+      [
+        pdf({ desde: '2026-11-01', urlDescarga: endpoint + '?tipo=todos&desde=2026-11-01' }),
+        { tipo: 'todos', desde: '2026-11-01' },
+        'Desde el',
+        'Ambos roles',
+      ],
+      [
+        pdf({ hasta: '2026-11-30', urlDescarga: endpoint + '?hasta=2026-11-30&tipo=todos' }),
+        { tipo: 'todos', hasta: '2026-11-30' },
+        'Hasta el',
+        'Ambos roles',
+      ],
+    ])(
+      'reconstruye la descarga autenticada y valida el archivo antes de iniciarla',
+      async (descriptor, params, periodo, rol) => {
+        const { token } = sesion();
+        const fixture = crear();
+        const crearUrl = vi.fn(() => 'blob:historial-prueba');
+        const revocar = vi.fn();
+        const OriginalURL = URL;
+        vi.stubGlobal(
+          'URL',
+          class extends OriginalURL {
+            static override createObjectURL = crearUrl;
+            static override revokeObjectURL = revocar;
+          },
+        );
+        const archivos: string[] = [];
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+          this: HTMLAnchorElement,
+        ) {
+          archivos.push(this.download);
+        });
+        resultados(fixture, descriptor);
+        expect(fixture.nativeElement.querySelector('.pdf').textContent).toContain(periodo);
+        expect(fixture.nativeElement.querySelector('.pdf').textContent).toContain(rol);
+        botonPdf(fixture).click();
+        botonPdf(fixture).click();
+        expect(botonPdf(fixture).disabled).toBe(true);
+        expect(fixture.nativeElement.querySelector('.pdf').textContent).toContain(
+          'Preparando descarga',
+        );
+        expect(archivos).toEqual([]);
+        const req = requestPdf();
+        expect(req.request.method).toBe('GET');
+        expect(req.request.headers.get('Authorization')).toBe('Bearer ' + token);
+        expect(req.request.params.keys().sort()).toEqual(Object.keys(params).sort());
+        for (const [key, value] of Object.entries(params))
+          expect(req.request.params.get(key)).toBe(value);
+        http.expectNone('/api/agent/chat');
+        req.flush(new Blob(['%PDF-1.7\nfixture\n%%EOF'], { type: 'application/pdf' }), {
+          headers: { 'Content-Disposition': 'attachment; filename="../inseguro.pdf"' },
+        });
+        await vi.waitFor(() => {
+          fixture.detectChanges();
+          expect(archivos).toEqual(['historial-viajes.pdf']);
+          expect(fixture.nativeElement.querySelector('.pdf').textContent).toContain(
+            'Descarga iniciada',
+          );
+        });
+        expect(botonPdf(fixture).disabled).toBe(false);
+      },
+    );
+
+    it.each([
+      { urlDescarga: 'https://externo.invalid/api/historial/pdf?tipo=todos' },
+      { urlDescarga: 'javascript:descargar()' },
+      { urlDescarga: 'data:application/pdf,contenido' },
+      { urlDescarga: '/api/otro/pdf?tipo=todos' },
+      { urlDescarga: endpoint + '?tipo=todos&token=secreto' },
+      { urlDescarga: endpoint + '?tipo=pasajero' },
+      { nombreArchivo: '../historial.pdf' },
+      { nombreArchivo: 'historial.html' },
+      { desde: '2026-02-30', urlDescarga: endpoint + '?tipo=todos&desde=2026-02-30' },
+      {
+        desde: '2026-11-30',
+        hasta: '2026-11-01',
+        urlDescarga: endpoint + '?tipo=todos&desde=2026-11-30&hasta=2026-11-01',
+      },
+    ])('conserva el texto ante un descriptor PDF inválido', (datos) => {
+      const fixture = crear();
+      preguntar(
+        fixture,
+        'Descarga mi PDF',
+        respuesta({ message: 'Texto original', resultados: [pdf(datos)] }),
+      );
+      expect(fixture.nativeElement.textContent).toContain('Texto original');
+      expect(fixture.nativeElement.querySelector('.pdf')).toBeNull();
+    });
+
+    it.each([
+      [new Blob(['<h1>Página de error</h1>'], { type: 'text/html' }), 200, 'Error de descarga'],
+      [new Blob(['{}'], { type: 'application/json' }), 200, 'Error de descarga'],
+      [new Blob(['inválido'], { type: 'application/pdf' }), 200, 'Error de descarga'],
+      [new Blob([], { type: 'application/pdf' }), 200, 'Error de descarga'],
+      [
+        new Blob(['{"mensaje":"No hay historial para exportar"}'], { type: 'application/json' }),
+        409,
+        'Sin historial disponible',
+      ],
+      [new Blob(['{}']), 400, 'filtros no son válidos'],
+      [new Blob(['{}']), 403, 'permiso'],
+      [new Blob(['{}']), 500, 'servidor'],
+      [new Blob(), 0, 'Comprueba tu conexión'],
+    ] as const)(
+      'maneja un PDF no disponible y permite reintentar',
+      async (body, status, mensaje) => {
+        const fixture = crear();
+        const descargar = vi
+          .spyOn(HTMLAnchorElement.prototype, 'click')
+          .mockImplementation(() => {});
+        resultados(fixture, pdf());
+        botonPdf(fixture).click();
+        const req = requestPdf();
+        if (status === 0) req.error(new ProgressEvent('error'));
+        else req.flush(body, { status, statusText: 'fixture' });
+        await vi.waitFor(() => {
+          fixture.detectChanges();
+          expect(fixture.nativeElement.querySelector('.pdf').textContent).toContain(mensaje);
+        });
+        expect(descargar).not.toHaveBeenCalled();
+        expect(botonPdf(fixture).disabled).toBe(false);
+        botonPdf(fixture).click();
+        requestPdf().error(new ProgressEvent('error'));
+      },
+    );
+
+    it('gestiona el timeout de la descarga', async () => {
+      vi.useFakeTimers();
+      const fixture = crear();
+      resultados(fixture, pdf());
+      botonPdf(fixture).click();
+      const req = requestPdf();
+      await vi.advanceTimersByTimeAsync(30_000);
+      fixture.detectChanges();
+      expect(req.cancelled).toBe(true);
+      expect(fixture.nativeElement.querySelector('.pdf').textContent).toContain('tardó demasiado');
+    });
+
+    it('invalida la descarga tras HTTP 401 y retira los datos privados', async () => {
+      const { auth } = sesion();
+      vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const fixture = crear();
+      const descargar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      resultados(fixture, pdf());
+      botonPdf(fixture).click();
+      requestPdf().flush(new Blob(['{}']), { status: 401, statusText: 'Unauthorized' });
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('.pdf')).toBeNull();
+      });
+      expect(auth.isAuthenticated()).toBe(false);
+      expect(descargar).not.toHaveBeenCalled();
+    });
+
+    it('ignora el PDF que termina de validarse después del cambio de sesión', async () => {
+      const { auth } = sesion();
+      const fixture = crear();
+      const descargar = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      resultados(fixture, pdf());
+      botonPdf(fixture).click();
+      requestPdf().flush(new Blob(['%PDF-1.7'], { type: 'application/pdf' }));
+      auth.clearSession();
+      fixture.detectChanges();
+      await esperar();
+      expect(fixture.nativeElement.querySelector('.pdf')).toBeNull();
+      expect(descargar).not.toHaveBeenCalled();
+    });
+
+    it('cancela la petición PDF en curso al confirmar un cambio de rol', () => {
+      const { auth } = sesion();
+      const fixture = crear();
+      resultados(fixture, pdf());
+      botonPdf(fixture).click();
+      const pendiente = requestPdf();
+      auth.cambiarRol('CONDUCTOR').subscribe();
+      http.expectOne('/api/usuarios/rol').flush({ ...auth.currentUser(), rol: 'CONDUCTOR' });
+      fixture.detectChanges();
+      expect(pendiente.cancelled).toBe(true);
+      expect(fixture.nativeElement.querySelector('.pdf')).toBeNull();
+    });
+
+    it('sitúa cursos con segundos, separa solapamientos y conserva colores y lista', () => {
+      const fixture = crear();
+      resultados(
+        fixture,
+        horario([
+          curso,
+          { ...curso, id: 13, dia: 'Miércoles' },
+          { ...curso, id: 14, nombre: 'Redes', horaInicio: '08:15', horaFin: '09:30' },
+        ]),
+      );
+      const root: HTMLElement = fixture.nativeElement;
+      const dias = Array.from(root.querySelectorAll('.columna')).map((e) =>
+        e.getAttribute('aria-label'),
+      );
+      expect(dias).toEqual([
+        'Lunes',
+        'Martes',
+        'Miércoles',
+        'Jueves',
+        'Viernes',
+        'Sábado',
+        'Domingo',
+      ]);
+      const bloques = root.querySelectorAll<HTMLElement>('.curso');
+      expect(bloques[1].style.height).toBe('50%'); // 90 min de una franja de 3 horas.
+      expect(parseFloat(bloques[1].style.top)).toBeCloseTo(16.9444);
+      expect(bloques[1].style.left).toBe('50%');
+      expect(bloques[0].style.left).toBe('0%');
+      expect(bloques[1].dataset['color']).toBe(bloques[2].dataset['color']);
+      expect(bloques[1].textContent).toContain('08:30:30–10:00:30');
+      boton(fixture, 'Lista')!.click();
+      fixture.detectChanges();
+      const lista = root.querySelectorAll('.lista li');
+      expect(lista[0].textContent).toContain('Redes');
+      expect(lista[1].textContent).toContain(curso.nombre);
+      expect(lista[2].textContent).toContain(curso.nombre);
+      boton(fixture, 'Semana')!.click();
+      fixture.detectChanges();
+      expect(root.querySelectorAll('.curso')).toHaveLength(3);
+    });
+
+    it('distingue una consulta vacía de cursos inválidos y conserva el texto de fallback', () => {
+      const fixture = crear();
+      resultados(fixture, horario([]));
+      expect(fixture.nativeElement.textContent).toContain('No hay cursos para esta consulta');
+      expect(fixture.nativeElement.querySelector('app-horario-semanal')).toBeNull();
+      resultados(
+        fixture,
+        horario([
+          curso,
+          curso,
+          null,
+          { ...curso, id: 20, dia: 'Otro' },
+          { ...curso, id: 21, horaInicio: '25:00' },
+          { ...curso, id: 22, horaFin: '08:00' },
+          { ...curso, id: 23, nombre: '' },
+        ]),
+      );
+      expect(fixture.nativeElement.textContent).toContain(
+        'Algunos cursos no pudieron representarse',
+      );
+      expect(fixture.nativeElement.querySelectorAll('.curso')).toHaveLength(1);
+      preguntar(
+        fixture,
+        'Mi horario',
+        respuesta({
+          message: 'Advertencia específica sobre la consulta',
+          resultados: [{ tipo: 'consultarMisHorarios', datos: { items: 'inválido' } }],
+        }),
+      );
+      expect(fixture.nativeElement.textContent).toContain(
+        'Advertencia específica sobre la consulta',
+      );
+      expect(fixture.nativeElement.querySelectorAll('.horario')).toHaveLength(2);
+    });
+
+    it('presenta el resultado filtrado y mantiene visibles las horas históricas fuera de franja', () => {
+      const fixture = crear();
+      preguntar(
+        fixture,
+        'Muéstrame mis cursos del jueves',
+        respuesta({
+          message: 'No se encontraron resultados en las páginas consultadas.',
+          resultados: [
+            horario([{ ...curso, dia: 'Jueves', horaInicio: '05:30', horaFin: '06:05' }]),
+          ],
+        }),
+      );
+      const root: HTMLElement = fixture.nativeElement;
+      expect(root.textContent).toContain('Consulté tu horario académico.');
+      expect(root.textContent).not.toContain('No se encontraron resultados');
+      expect(root.querySelector('[aria-label="Jueves"] .curso')?.textContent).toContain(
+        '05:30–06:05',
+      );
+      expect(root.querySelector('.marcas')?.textContent).toContain('05:00');
+      expect(root.textContent).not.toContain('Semana completa');
+      http.expectNone((r) => r.url === '/api/perfil/cursos');
+    });
+
+    it('amplía una consulta parcial por REST tras una acción explícita y conserva el parcial en errores', () => {
+      const fixture = crear();
+      const jueves = { ...curso, dia: 'Jueves', nombre: 'Curso del jueves' };
+      const listar = () => http.expectOne('/api/perfil/cursos?page=0&size=100');
+      const pagina = (content: readonly unknown[], number: number) => ({
+        content,
+        totalPages: 2,
+        totalElements: 2,
+        size: 100,
+        number,
+      });
+      resultados(fixture, horario([jueves], 2, 1));
+      expect(fixture.nativeElement.textContent).toContain('Mostrando 1 de 2 cursos');
+      http.expectNone((r) => r.url === '/api/perfil/cursos');
+      boton(fixture, 'Ver semana completa')!.click();
+      boton(fixture, 'Ver semana completa')!.click();
+      listar().flush({}, { status: 500, statusText: 'Error' });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('Se conserva la consulta original');
+      expect(fixture.nativeElement.querySelectorAll('.curso')).toHaveLength(1);
+      boton(fixture, 'Ver semana completa')!.click();
+      listar().flush(pagina([jueves], 0));
+      const lunes = { ...curso, id: 23, nombre: 'Curso del lunes' };
+      http.expectOne('/api/perfil/cursos?page=1&size=100').flush(pagina([lunes], 1));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelectorAll('.curso')).toHaveLength(2);
+      expect(fixture.nativeElement.querySelector('.horario h3').textContent).toBe(
+        'Semana completa',
+      );
+      http.expectNone('/api/agent/chat');
+      resultados(fixture, horario([{ ...curso, nombre: 'Curso actualizado' }]));
+      const tarjetas = fixture.nativeElement.querySelectorAll('.horario');
+      expect(tarjetas[0].textContent).toContain(lunes.nombre);
+      expect(tarjetas[1].textContent).toContain('Curso actualizado');
+    });
+
+    it('cancela la carga de la semana completa si se cierra la sesión', () => {
+      const { auth } = sesion();
+      const fixture = crear();
+      resultados(fixture, horario([curso], 2, 1));
+      boton(fixture, 'Ver semana completa')!.click();
+      const req = http.expectOne((r) => r.url === '/api/perfil/cursos');
+      auth.clearSession();
+      fixture.detectChanges();
+      expect(req.cancelled).toBe(true);
+      expect(fixture.nativeElement.querySelector('.horario')).toBeNull();
+    });
+
+    it('procesa PDF y horario también por voz y conserva la transcripción y audio', async () => {
+      const fixture = crear();
+      await enviarGrabacion(fixture);
+      http.expectOne('/api/agent/voz').flush({
+        transcripcion: 'Muéstrame el horario y descarga mi historial',
+        textoHablado: 'Aquí tienes',
+        respuesta: respuesta({ resultados: [pdf(), horario([curso])] }),
+      });
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.pdf')).toBeTruthy();
+      expect(fixture.nativeElement.querySelector('app-horario-semanal')).toBeTruthy();
+      expect(fixture.nativeElement.textContent).toContain(
+        'Muéstrame el horario y descarga mi historial',
+      );
+      expect(TestBed.inject(AgenteVozService).hablar).toHaveBeenCalledWith('Aquí tienes');
+    });
+
+    it('asocia cada página con su grupo cuando coinciden viajes, rutas y horarios', () => {
+      const fixture = crear();
+      preguntar(
+        fixture,
+        'Mis viajes, rutas y horarios',
+        respuesta({
+          viajes: [viaje],
+          rutas: [ruta],
+          resultados: [
+            {
+              tipo: 'buscarViajes',
+              datos: { items: [], pagina: 0, tamano: 10, total: 0, hayMas: false },
+            },
+            {
+              tipo: 'consultarMisSolicitudes',
+              datos: { items: [viaje], pagina: 1, tamano: 1, total: 3, hayMas: true },
+            },
+            horario([curso], 4, 1),
+            {
+              tipo: 'consultarMisRutas',
+              datos: { items: [ruta], pagina: 0, tamano: 10, total: 1, hayMas: false },
+            },
+          ],
+        }),
+      );
+      const root: HTMLElement = fixture.nativeElement;
+      expect(root.querySelector('[aria-label="Viajes encontrados"]')?.textContent).toContain(
+        'Página 2 · 1 de 3',
+      );
+      expect(root.querySelector('[aria-label="Rutas encontradas"]')?.textContent).toContain(
+        'Página 1 · 1 de 1',
+      );
+      expect(root.querySelector('.horario')?.textContent).toContain('1 de 4 cursos');
+      expect(root.textContent).not.toContain('0 de 0');
+      expect(root.textContent).not.toContain('Ver más');
+    });
+
+    it('descarta metadatos incoherentes y quita el avance al cambiar de turno', () => {
+      const fixture = crear();
+      const consulta = {
+        tipo: 'consultarMisRutas',
+        datos: { items: [ruta], pagina: 0, tamano: 1, total: 2, hayMas: true },
+      };
+      preguntar(fixture, 'Mis rutas', respuesta({ rutas: [ruta], resultados: [consulta] }));
+      const avance = boton(fixture, 'Ver más')!;
+      avance.click();
+      const req = http.expectOne('/api/agent/chat');
+      expect(req.request.body.message).toBe('Muéstrame la página siguiente');
+      req.flush(
+        respuesta({
+          rutas: [ruta],
+          resultados: [{ ...consulta, datos: { ...consulta.datos, total: 0 } }],
+        }),
+      );
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain('0 de 0');
+      expect(fixture.nativeElement.textContent).not.toContain('Ver más');
+      avance.click();
+      http.expectNone('/api/agent/chat');
+    });
+  });
 });

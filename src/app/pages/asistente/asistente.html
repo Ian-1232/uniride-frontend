@@ -62,11 +62,12 @@
           class="mensaje"
           [class.mensaje--usuario]="chat.autor === 'usuario'"
           [class.mensaje--asistente]="chat.autor === 'asistente'"
+          [attr.data-mensaje-id]="chat.id"
         >
           @if (chat.autor === 'asistente') {
             <span class="avatar" aria-hidden="true">IA</span>
           }
-          <div class="burbuja">
+          <div class="burbuja" [class.burbuja--horario]="chat.horarios.length">
             <span class="sr-only">{{ chat.autor === 'usuario' ? 'Tú' : 'Asistente' }}:</span>
             <p>{{ chat.texto }}</p>
 
@@ -141,11 +142,98 @@
               }
             }
 
-            @if (chat.viajes.length) {
+            @for (pdf of chat.pdfs; track pdf) {
+              <section class="tarjeta pdf" aria-label="Historial de viajes">
+                <div class="pdf-encabezado">
+                  <mat-icon aria-hidden="true">picture_as_pdf</mat-icon>
+                  <div>
+                    <h3>Historial de viajes</h3>
+                    <p class="ur-caption">{{ pdf.datos.nombreArchivo }}</p>
+                  </div>
+                </div>
+                <p class="ur-caption">{{ pdf.datos.periodo }} · {{ rolesPdf[pdf.datos.tipo] }}</p>
+                <div class="paginacion">
+                  <button
+                    type="button"
+                    class="ur-button"
+                    [attr.aria-busy]="pdf.estado().state === 'preparando'"
+                    [disabled]="pdf.estado().state === 'preparando' || cambiandoRol()"
+                    (click)="descargarPdf(chat, pdf)"
+                  >
+                    Descargar PDF
+                  </button>
+                  <p class="ur-caption" role="status">
+                    <strong>{{ estadosPdf[pdf.estado().state] }}</strong>
+                    @if (pdf.estado().message) {
+                      <span> {{ pdf.estado().message }}</span>
+                    }
+                  </p>
+                </div>
+              </section>
+            }
+
+            @for (tarjeta of chat.horarios; track tarjeta) {
+              @let horario = tarjeta();
+              <section class="tarjeta horario" aria-label="Horario académico">
+                <h3>{{ horario.ampliado ? 'Semana completa' : 'Horario académico' }}</h3>
+                @if (horario.pagina; as pagina) {
+                  @if (pagina.hayMas || pagina.pagina > 0) {
+                    <p class="ur-caption">
+                      Mostrando {{ horario.cursos.length }} de {{ pagina.total }} cursos de la
+                      consulta.
+                    </p>
+                  }
+                } @else if (!horario.ampliado) {
+                  <p class="ur-message ur-message--warning">
+                    No se pudo verificar si la consulta incluye todos los cursos.
+                  </p>
+                }
+                @if (horario.omitidos) {
+                  <p class="ur-message ur-message--warning">
+                    Algunos cursos no pudieron representarse por datos inválidos o duplicados.
+                  </p>
+                }
+                @if (horario.cursos.length) {
+                  <app-horario-semanal [cursos]="horario.cursos" />
+                } @else if (!horario.omitidos) {
+                  <p>
+                    {{
+                      horario.ampliado
+                        ? 'Aún no tienes cursos registrados en tu horario académico.'
+                        : 'No hay cursos para esta consulta de horario.'
+                    }}
+                  </p>
+                }
+                @if (
+                  !horario.ampliado &&
+                  (!horario.pagina || horario.pagina.hayMas || horario.pagina.pagina > 0)
+                ) {
+                  <button
+                    type="button"
+                    class="ur-button ur-button--secondary semana-completa"
+                    [disabled]="!!cargandoHorario() || cambiandoRol()"
+                    [attr.aria-busy]="cargandoHorario() === tarjeta"
+                    (click)="verSemanaCompleta(chat, tarjeta)"
+                  >
+                    Ver semana completa
+                  </button>
+                  <div role="status">
+                    @if (cargandoHorario() === tarjeta) {
+                      <p class="ur-caption">Cargando semana completa…</p>
+                    }
+                    @if (horario.error) {
+                      <p class="ur-message ur-message--danger">{{ horario.error }}</p>
+                    }
+                  </div>
+                }
+              </section>
+            }
+
+            @for (grupo of chat.viajes; track $index) {
               <section class="resultado-grupo" aria-label="Viajes encontrados">
                 <p class="ur-label">Viajes</p>
                 <ul class="resultados">
-                  @for (viaje of chat.viajes; track viaje.viajeId) {
+                  @for (viaje of grupo.items; track $index) {
                     <li class="tarjeta">
                       <div class="tarjeta-cabecera">
                         <strong>{{ viaje.origen }} → {{ viaje.destino }}</strong>
@@ -176,14 +264,22 @@
                     </li>
                   }
                 </ul>
+                @if (grupo.paginacion; as paginacion) {
+                  <ng-container
+                    *ngTemplateOutlet="
+                      paginaResultados;
+                      context: { $implicit: paginacion, id: chat.id }
+                    "
+                  />
+                }
               </section>
             }
 
-            @if (chat.rutas.length) {
+            @for (grupo of chat.rutas; track $index) {
               <section class="resultado-grupo" aria-label="Rutas encontradas">
                 <p class="ur-label">Rutas</p>
                 <ul class="resultados">
-                  @for (ruta of chat.rutas; track ruta.rutaId) {
+                  @for (ruta of grupo.items; track $index) {
                     <li class="tarjeta">
                       <div class="tarjeta-cabecera">
                         <strong>{{ ruta.origen }} → {{ ruta.destino }}</strong>
@@ -207,14 +303,22 @@
                     </li>
                   }
                 </ul>
+                @if (grupo.paginacion; as paginacion) {
+                  <ng-container
+                    *ngTemplateOutlet="
+                      paginaResultados;
+                      context: { $implicit: paginacion, id: chat.id }
+                    "
+                  />
+                }
               </section>
             }
 
-            @if (chat.metodos.length) {
+            @for (grupo of chat.metodos; track $index) {
               <section class="resultado-grupo" aria-label="Métodos de compensación">
                 <p class="ur-label">Métodos de compensación</p>
                 <ul class="resultados">
-                  @for (metodo of chat.metodos; track metodo.id) {
+                  @for (metodo of grupo.items; track $index) {
                     <li class="tarjeta">
                       <div class="tarjeta-cabecera">
                         <strong>{{ etiquetaTipo(metodo.tipo) }}</strong>
@@ -226,26 +330,15 @@
                     </li>
                   }
                 </ul>
-              </section>
-            }
-
-            @if (chat.paginacion; as paginacion) {
-              <div class="paginacion">
-                <span class="ur-caption">
-                  Página {{ paginacion.pagina + 1 }} · {{ paginacion.mostrados }} de
-                  {{ paginacion.total }} resultados
-                </span>
-                @if (paginacion.hayMas) {
-                  <button
-                    type="button"
-                    class="ur-button ur-button--secondary ur-button--compact"
-                    [disabled]="ocupado()"
-                    (click)="siguientePagina()"
-                  >
-                    Ver más
-                  </button>
+                @if (grupo.paginacion; as paginacion) {
+                  <ng-container
+                    *ngTemplateOutlet="
+                      paginaResultados;
+                      context: { $implicit: paginacion, id: chat.id }
+                    "
+                  />
                 }
-              </div>
+              </section>
             }
 
             @if (aclaracionActiva(); as aclaracion) {
@@ -399,3 +492,22 @@
     </form>
   </section>
 </article>
+
+<ng-template #paginaResultados let-paginacion let-id="id">
+  <div class="paginacion">
+    <span class="ur-caption">
+      Página {{ paginacion.pagina + 1 }} · {{ paginacion.mostrados }} de
+      {{ paginacion.total }} resultados
+    </span>
+    @if (paginacion.hayMas && mensajePaginable() === id) {
+      <button
+        type="button"
+        class="ur-button ur-button--secondary ur-button--compact"
+        [disabled]="ocupado()"
+        (click)="siguientePagina(id)"
+      >
+        Ver más
+      </button>
+    }
+  </div>
+</ng-template>

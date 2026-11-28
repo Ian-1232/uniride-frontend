@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
@@ -9,10 +10,12 @@ import {
   signal,
   untracked,
   viewChild,
+  WritableSignal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Subject, finalize, takeUntil } from 'rxjs';
+import { MatIconModule } from '@angular/material/icon';
+import { catchError, defer, finalize, from, map, Subject, switchMap, takeUntil, tap } from 'rxjs';
 import {
   EnvioAclaracion,
   EspecificacionAclaracion,
@@ -26,30 +29,53 @@ import {
   ConfirmacionResumen,
   ErrorRespuesta,
   EstadoResolucion,
-  MetodoCompensacionResumen,
   ResultadoAgente,
-  RutaResumen,
   ViajeResumen,
 } from '../../core/models/agente.models';
-import { AgenteService } from '../../core/services/agente.service';
-import { AgenteVozService } from '../../core/services/agente-voz.service';
-import { AuthService } from '../../core/services/auth.service';
+import { HistoryExportState } from '../../core/models/exportar-historial.models';
 import {
   AclaracionFormularioService,
   LIMITE_MENSAJE_AGENTE,
 } from '../../core/services/aclaracion-formulario.service';
+import { AgenteService } from '../../core/services/agente.service';
+import { AgenteVozService } from '../../core/services/agente-voz.service';
+import { AuthService } from '../../core/services/auth.service';
+import { HorariosService } from '../../core/services/horarios.service';
+import { ReportesService } from '../../core/services/reportes.service';
 import { FormularioAclaracionComponent } from '../../shared/formulario-aclaracion/formulario-aclaracion';
+import { HorarioSemanal } from '../../shared/horario-semanal/horario-semanal';
+import { downloadPdf, historyExportError, preparePdf } from '../reportes/shared/historial-pdf';
+import {
+  agruparTarjetas,
+  DescargaHistorial,
+  itemsPagina,
+  leerCursos,
+  leerDescarga,
+  leerPaginacion,
+} from './resultados-visuales';
 
 const MIN_AUDIO_BYTES = 1024;
 
 type ResolucionTarjeta = EstadoResolucion | 'PENDIENTE_ANTERIOR';
 
-interface Paginacion {
-  readonly pagina: number;
-  readonly total: number;
-  readonly mostrados: number;
-  readonly hayMas: boolean;
-}
+type Paginacion = NonNullable<ReturnType<typeof leerPaginacion>>;
+type GrupoTarjetas<T extends object> = ReturnType<typeof agruparTarjetas<T>>[number];
+type TarjetaPdf = {
+  readonly datos: DescargaHistorial;
+  readonly estado: WritableSignal<{ state: HistoryExportState; message: string }>;
+};
+type TarjetaHorario = ReturnType<typeof leerCursos> & {
+  readonly pagina: Paginacion | null;
+  readonly ampliado: boolean;
+  readonly error: string;
+};
+const ESTADOS_PDF: Record<HistoryExportState, string> = {
+  disponible: 'Disponible',
+  preparando: 'Preparando descarga…',
+  descargado: 'Descarga iniciada',
+  'sin-resultados': 'Sin historial disponible',
+  error: 'Error de descarga',
+};
 
 interface MensajeChat {
   readonly id: number;
@@ -58,12 +84,13 @@ interface MensajeChat {
   readonly hora: string;
   readonly advertencia: AdvertenciaAgente | null;
   readonly confirmacion: ConfirmacionResumen | null;
-  readonly viajes: readonly ViajeResumen[];
-  readonly rutas: readonly RutaResumen[];
-  readonly metodos: readonly MetodoCompensacionResumen[];
+  readonly viajes: readonly GrupoTarjetas<ViajeResumen>[];
+  readonly rutas: readonly GrupoTarjetas<ChatRespuesta['rutas'][number]>[];
+  readonly metodos: readonly GrupoTarjetas<ChatRespuesta['metodosCompensacion'][number]>[];
+  readonly pdfs: readonly TarjetaPdf[];
+  readonly horarios: readonly WritableSignal<TarjetaHorario>[];
   readonly detalleOperacion: string | null;
   readonly tonoOperacion: string | null;
-  readonly paginacion: Paginacion | null;
   readonly resolucion: ResolucionTarjeta | null;
   readonly datosEnviados: boolean;
 }
@@ -85,41 +112,19 @@ interface ConfirmacionActiva {
   readonly expira: string;
 }
 
-interface OpcionesMensaje {
-  readonly advertencia?: AdvertenciaAgente | null;
-  readonly confirmacion?: ConfirmacionResumen | null;
-  readonly viajes?: readonly ViajeResumen[];
-  readonly rutas?: readonly RutaResumen[];
-  readonly metodos?: readonly MetodoCompensacionResumen[];
-  readonly detalleOperacion?: string | null;
-  readonly tonoOperacion?: string | null;
-  readonly paginacion?: Paginacion | null;
-}
-
-function leerPaginacion(resultados: readonly ResultadoAgente[]): Paginacion | null {
-  for (const resultado of resultados) {
-    const datos = resultado.datos;
-    if (!datos || typeof datos !== 'object') continue;
-    const item = datos as { total?: unknown; hayMas?: unknown; pagina?: unknown; items?: unknown };
-    if (
-      typeof item.total === 'number' &&
-      typeof item.hayMas === 'boolean' &&
-      Array.isArray(item.items)
-    ) {
-      return {
-        pagina: typeof item.pagina === 'number' ? item.pagina : 0,
-        total: item.total,
-        mostrados: item.items.length,
-        hayMas: item.hayMas,
-      };
-    }
-  }
-  return null;
-}
+type OpcionesMensaje = Partial<
+  Omit<MensajeChat, 'id' | 'autor' | 'texto' | 'hora' | 'resolucion' | 'datosEnviados'>
+>;
 
 @Component({
   selector: 'app-asistente',
-  imports: [ReactiveFormsModule, FormularioAclaracionComponent],
+  imports: [
+    ReactiveFormsModule,
+    FormularioAclaracionComponent,
+    HorarioSemanal,
+    MatIconModule,
+    NgTemplateOutlet,
+  ],
   templateUrl: './asistente.html',
   styleUrl: './asistente.css',
 })
@@ -128,6 +133,17 @@ export class Asistente {
   protected readonly voz = inject(AgenteVozService);
   private readonly auth = inject(AuthService);
   private readonly formularios = inject(AclaracionFormularioService);
+  private readonly reportes = inject(ReportesService);
+  private readonly horarios = inject(HorariosService);
+  protected readonly cambiandoRol = this.auth.changingRole;
+  protected readonly estadosPdf = ESTADOS_PDF;
+  protected readonly rolesPdf = {
+    todos: 'Ambos roles',
+    conductor: 'Como conductor',
+    pasajero: 'Como pasajero',
+  };
+  protected readonly cargandoHorario = signal<WritableSignal<TarjetaHorario> | null>(null);
+  protected readonly mensajePaginable = signal<number | null>(null);
   private readonly destroyRef = inject(DestroyRef);
 
   protected readonly mensaje = new FormControl('', {
@@ -302,6 +318,7 @@ export class Asistente {
 
   private reiniciarChat(): void {
     this.generacion++;
+    this.mensajePaginable.set(null);
     this.usaAclaracionesV1 = false;
     this.cambioContexto.next();
     this.cancelarVoz();
@@ -460,6 +477,7 @@ export class Asistente {
     this.error.set(null);
     this.vozError.set(null);
     this.pendiente.set(null);
+    this.mensajePaginable.set(null);
     this.voz
       .enviar(audio, this.conversacionId())
       .pipe(
@@ -565,8 +583,82 @@ export class Asistente {
     );
   }
 
-  protected siguientePagina(): void {
-    if (this.puedeEnviar()) this.intentar('Muéstrame la página siguiente', true);
+  protected siguientePagina(id: number): void {
+    if (this.puedeEnviar() && id === this.mensajePaginable()) {
+      this.intentar('Muéstrame la página siguiente', true);
+    }
+  }
+
+  protected descargarPdf(chat: MensajeChat, pdf: TarjetaPdf): void {
+    if (
+      !this.actualizarContexto(this.contextoSesion()) ||
+      this.auth.changingRole() ||
+      pdf.estado().state === 'preparando' ||
+      !this.mensajes().some(({ id }) => id === chat.id)
+    )
+      return;
+    pdf.estado.set({ state: 'preparando', message: '' });
+    defer(() => this.reportes.exportarHistorial(pdf.datos))
+      .pipe(
+        switchMap((response) => from(preparePdf(response, pdf.datos.nombreArchivo))),
+        tap(({ blob, filename }) => {
+          if (this.contextoActual === this.contextoSesion()) downloadPdf(blob, filename);
+        }),
+        map(() => ({
+          state: 'descargado' as const,
+          message: 'Revisa las descargas de tu navegador.',
+        })),
+        catchError((error: unknown) => from(historyExportError(error))),
+        takeUntil(this.cambioContexto),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((estado) => {
+        if (this.actualizarContexto(this.contextoSesion())) pdf.estado.set(estado);
+      });
+  }
+
+  protected verSemanaCompleta(chat: MensajeChat, tarjeta: WritableSignal<TarjetaHorario>): void {
+    if (
+      !this.actualizarContexto(this.contextoSesion()) ||
+      this.auth.changingRole() ||
+      this.cargandoHorario() ||
+      tarjeta().ampliado ||
+      !this.mensajes().some(({ id }) => id === chat.id)
+    )
+      return;
+    this.cargandoHorario.set(tarjeta);
+    tarjeta.update((actual) => ({ ...actual, error: '' }));
+    this.horarios
+      .listarTodos()
+      .pipe(
+        map(leerCursos),
+        takeUntil(this.cambioContexto),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.cargandoHorario.set(null)),
+      )
+      .subscribe({
+        next: ({ cursos, omitidos }) => {
+          if (this.actualizarContexto(this.contextoSesion())) {
+            if (omitidos === 0)
+              tarjeta.set({ cursos, omitidos, pagina: null, ampliado: true, error: '' });
+            else
+              tarjeta.update((actual) => ({
+                ...actual,
+                error:
+                  'El horario completo contiene cursos con datos inválidos. Se conserva la consulta original.',
+              }));
+          }
+        },
+        error: () => {
+          if (this.actualizarContexto(this.contextoSesion())) {
+            tarjeta.update((actual) => ({
+              ...actual,
+              error:
+                'No se pudo cargar la semana completa. Se conserva la consulta original. Vuelve a intentarlo.',
+            }));
+          }
+        },
+      });
   }
 
   protected horaCaduca(expira: string): string {
@@ -729,6 +821,7 @@ export class Asistente {
     const envio =
       typeof solicitud === 'string' ? { visible: solicitud, tecnico: solicitud } : solicitud;
     const { visible, tecnico } = envio;
+    this.mensajePaginable.set(null);
     this.voz.detenerVoz();
     this.enviando.set(true);
     this.enviandoDatos.set(!!aclaracion);
@@ -915,25 +1008,90 @@ export class Asistente {
             mensaje: 'Consulta el estado de la propuesta antes de volver a decidir.',
           }
         : respuesta.advertencia;
-    this.agregar(
-      'asistente',
+    const resultados: readonly ResultadoAgente[] = Array.isArray(respuesta.resultados)
+      ? respuesta.resultados.filter((r: ResultadoAgente) => r && typeof r.tipo === 'string')
+      : [];
+    const pdfs: TarjetaPdf[] = [];
+    const horarios: WritableSignal<TarjetaHorario>[] = [];
+    for (const resultado of resultados) {
+      if (resultado.tipo === 'prepararDescargaHistorialPdf') {
+        const datos = leerDescarga(resultado.datos);
+        if (datos) pdfs.push({ datos, estado: signal({ state: 'disponible', message: '' }) });
+      } else if (resultado.tipo === 'consultarMisHorarios') {
+        const items = itemsPagina(resultado.datos);
+        if (items)
+          horarios.push(
+            signal({
+              ...leerCursos(items),
+              pagina: leerPaginacion(resultado.datos),
+              ampliado: false,
+              error: '',
+            }),
+          );
+      }
+    }
+    const viajes = agruparTarjetas(
+      respuesta.viajes ?? [],
+      resultados,
+      ['buscarViajes', 'consultarMisViajes', 'consultarMisSolicitudes'],
+      ['viajeId', 'estadoSolicitud', 'estado'],
+    );
+    const rutas = agruparTarjetas(
+      respuesta.rutas ?? [],
+      resultados,
+      ['consultarMisRutas'],
+      ['rutaId'],
+    );
+    const metodos = agruparTarjetas(
+      respuesta.metodosCompensacion ?? [],
+      resultados,
+      ['consultarMisMetodosCompensacion'],
+      ['id'],
+    );
+    const texto =
       (respuesta.advertencia?.codigo === 'CONFIRMATION_RESULT_UNCERTAIN'
         ? advertencia?.mensaje
         : respuesta.message
       )?.trim() ||
-        advertencia?.mensaje ||
-        'El asistente no devolvió una respuesta.',
-      {
-        advertencia: advertencia ?? null,
-        confirmacion,
-        viajes: respuesta.viajes ?? [],
-        rutas: respuesta.rutas ?? [],
-        metodos: respuesta.metodosCompensacion ?? [],
-        detalleOperacion,
-        tonoOperacion,
-        paginacion: leerPaginacion(respuesta.resultados ?? []),
-      },
-    );
+      advertencia?.mensaje ||
+      'El asistente no devolvió una respuesta.';
+    const horarioUnico = horarios[0]?.();
+    // AgentRouter genera este resumen sin contar los cursos entre sus tarjetas.
+    const resumenGenerico =
+      'No se encontraron resultados en las páginas consultadas.' +
+      (horarioUnico?.pagina?.hayMas
+        ? ' Hay más resultados; puedes pedir la siguiente página.'
+        : '');
+    const mostrarIntroduccion =
+      resultados.length === 1 &&
+      horarioUnico?.pagina &&
+      !horarioUnico.omitidos &&
+      !operacion &&
+      !advertencia &&
+      !especificacion &&
+      !respuesta.resolucionConfirmacion &&
+      texto === resumenGenerico;
+    this.agregar('asistente', mostrarIntroduccion ? 'Consulté tu horario académico.' : texto, {
+      advertencia: advertencia ?? null,
+      confirmacion,
+      viajes,
+      rutas,
+      metodos,
+      detalleOperacion,
+      tonoOperacion,
+      pdfs,
+      horarios,
+    });
+    if (
+      resultados.length === 1 &&
+      respuesta.conversationId &&
+      !advertencia &&
+      !operacion &&
+      !especificacion &&
+      [...viajes, ...rutas, ...metodos].some(({ paginacion }) => paginacion?.hayMas)
+    ) {
+      this.mensajePaginable.set(this.secuencia);
+    }
     if (confirmacion && respuesta.conversationId) {
       this.confirmacionActiva.set({
         id: confirmacion.id,
@@ -972,6 +1130,7 @@ export class Asistente {
       );
     }
     if (especificacion) this.scroll(true);
+    else if (horarios.length) this.scroll(false, this.secuencia);
   }
 
   private agregar(
@@ -997,7 +1156,8 @@ export class Asistente {
         metodos: opciones.metodos ?? [],
         detalleOperacion: opciones.detalleOperacion ?? null,
         tonoOperacion: opciones.tonoOperacion ?? null,
-        paginacion: opciones.paginacion ?? null,
+        pdfs: opciones.pdfs ?? [],
+        horarios: opciones.horarios ?? [],
         resolucion: null,
         datosEnviados: false,
       },
@@ -1013,7 +1173,7 @@ export class Asistente {
     if (id) this.marcarConfirmacion(id, resolucion.estado, resolucion.confirmacion ?? undefined);
   }
 
-  private scroll(haciaFormulario = false): void {
+  private scroll(haciaFormulario = false, mensajeId?: number): void {
     setTimeout(() => {
       const lista = this.lista()?.nativeElement;
       if (!lista) return;
@@ -1025,7 +1185,12 @@ export class Asistente {
           return;
         }
       }
-      lista.scrollTop = lista.scrollHeight;
+      if (mensajeId !== undefined) {
+        const mensaje = lista.querySelector('[data-mensaje-id="' + mensajeId + '"]');
+        if (!mensaje) return;
+        lista.scrollTop +=
+          mensaje.getBoundingClientRect().top - lista.getBoundingClientRect().top - 8;
+      } else lista.scrollTop = lista.scrollHeight;
     });
   }
 

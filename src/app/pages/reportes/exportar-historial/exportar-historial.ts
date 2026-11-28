@@ -1,8 +1,8 @@
 import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, defer, finalize, from, map, switchMap, tap, timeout } from 'rxjs';
+import { catchError, defer, finalize, from, map, switchMap, tap } from 'rxjs';
 import { ReportesService } from '../../../core/services/reportes.service';
-import { downloadPdf, historyExportError, preparePdf } from './historial-pdf';
+import { downloadPdf, historyExportError, preparePdf } from '../shared/historial-pdf';
 import {
   FormControl,
   FormGroup,
@@ -106,7 +106,6 @@ export class ExportarHistorial {
     this.form.disable({ emitEvent: false });
     defer(() => this.service.exportarHistorial(filters))
       .pipe(
-        timeout(30000),
         switchMap((response) => from(preparePdf(response))),
         tap((file) => downloadPdf(file.blob, file.filename)),
         map((file) => ({

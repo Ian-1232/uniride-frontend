@@ -2,7 +2,6 @@ import {
   ArchivoRespuesta,
   CursoRequest,
   CursoRespuesta,
-  DIAS_CURSO,
   diaCurso,
   HORA_CURSO,
   segundosHora,
@@ -36,28 +35,6 @@ export function cursosSuperpuestos(
       segundosHora(c.horaInicio) < segundosHora(nuevo.horaFin) &&
       segundosHora(c.horaFin) > segundosHora(nuevo.horaInicio),
   );
-}
-export function agruparCursos(cursos: readonly CursoRespuesta[]) {
-  const nombres: readonly string[] = [
-    ...DIAS_CURSO,
-    ...new Set(
-      cursos
-        .map((c) => diaCurso(c.dia))
-        .filter((d) => !(DIAS_CURSO as readonly string[]).includes(d)),
-    ),
-  ];
-  return nombres.map((nombre) => ({
-    dia: nombre,
-    cursos: cursos
-      .filter((c) => diaCurso(c.dia) === nombre)
-      .slice()
-      .sort(
-        (a, b) =>
-          segundosHora(a.horaInicio) - segundosHora(b.horaInicio) ||
-          segundosHora(a.horaFin) - segundosHora(b.horaFin) ||
-          a.id - b.id,
-      ),
-  }));
 }
 /** The API exposes omitted rows only in this message, not as a structured DTO. Fail closed if its grammar/count changes. */
 export function conflictosImportacion(
