@@ -1,5 +1,6 @@
 import { authError, retrySeconds } from '../../../core/services/auth-error';
-import { Component, OnDestroy, inject, ChangeDetectorRef } from '@angular/core';
+import { ChangeDetectorRef, Component, DestroyRef, inject, OnDestroy } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ReactiveFormsModule, FormGroup, FormControl, Validators } from '@angular/forms';
@@ -36,6 +37,7 @@ export class SignupComponent implements OnDestroy {
   readonly authService = inject(AuthService);
   private readonly router = inject(Router);
   private readonly cdr = inject(ChangeDetectorRef);
+  private readonly destroyRef = inject(DestroyRef);
 
   hidePassword = true;
   selectedRole: 'CONDUCTOR' | 'PASAJERO' = 'CONDUCTOR';
@@ -140,7 +142,7 @@ export class SignupComponent implements OnDestroy {
       aceptaTerminos: !!formVal.aceptaTerminos,
     };
 
-    this.authService.registro(req).subscribe({
+    this.authService.registro(req).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
         this.isSubmitting = false;
         this.signupForm.controls.contrasena.reset();
@@ -200,7 +202,7 @@ export class SignupComponent implements OnDestroy {
     this.otpError = '';
     this.cdr.detectChanges();
 
-    this.authService.verificarCodigo({ correo, codigo }).subscribe({
+    this.authService.verificarCodigo({ correo, codigo }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
         this.isVerifying = false;
         this.closeOtpModal();
@@ -229,7 +231,7 @@ export class SignupComponent implements OnDestroy {
     this.resendSuccessMessage = '';
     this.cdr.detectChanges();
 
-    this.authService.reenviarCodigo(correo).subscribe({
+    this.authService.reenviarCodigo(correo).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (res) => {
         this.isResending = false;
         this.resendSuccessMessage = res.mensaje || 'Nuevo código enviado a tu correo institucional.';
