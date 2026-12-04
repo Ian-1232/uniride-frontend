@@ -6,6 +6,7 @@ import { AuthRespuesta, LoginRequest, RegistroRequest, RoleType, UserSession, Us
 import { environment } from '../../../environments/environment';
 
 const TOKEN_KEY = 'uniride_token';
+const AUTH_REQUEST_TIMEOUT_MS = 180_000;
 
 // Only syntax and expiry: the server verifies the signature through /usuarios/me.
 export function usableJwt(token: unknown): token is string {
@@ -77,7 +78,7 @@ export class AuthService {
     this.token = stored;
     const revision = this.revision;
     this.restoration = this.http.get<UsuarioRespuesta>(`${this.apiUrl}/usuarios/me`).pipe(
-      timeout(10000),
+      timeout(AUTH_REQUEST_TIMEOUT_MS),
       map(user => {
         if (revision !== this.revision) return false;
         if (!validUser(user) || !usableJwt(stored)) throw new Error('Sesión inválida');
@@ -99,7 +100,7 @@ export class AuthService {
     const revision = this.revision;
     return this.http.post<AuthRespuesta>(`${this.apiUrl}/auth/login`, {
       correo: credentials.correo.trim().toLowerCase(), contrasena: credentials.contrasena,
-    }).pipe(timeout(15000), tap(res => {
+    }).pipe(timeout(AUTH_REQUEST_TIMEOUT_MS), tap(res => {
       if (revision !== this.revision) throw new Error('Solicitud cancelada');
       if (!usableJwt(res.token) || !validUser(res.usuario) ||
           res.usuario.correo.toLowerCase() !== credentials.correo.trim().toLowerCase()) {
@@ -116,13 +117,13 @@ export class AuthService {
     }));
   }
   registro(data: RegistroRequest): Observable<AuthRespuesta> {
-    return this.http.post<AuthRespuesta>(`${this.apiUrl}/auth/registro`, data).pipe(timeout(15000));
+    return this.http.post<AuthRespuesta>(`${this.apiUrl}/auth/registro`, data).pipe(timeout(AUTH_REQUEST_TIMEOUT_MS));
   }
   verificarCodigo(data: VerificarCodigoRequest): Observable<AuthRespuesta> {
-    return this.http.post<AuthRespuesta>(`${this.apiUrl}/auth/verificar`, data).pipe(timeout(15000));
+    return this.http.post<AuthRespuesta>(`${this.apiUrl}/auth/verificar`, data).pipe(timeout(AUTH_REQUEST_TIMEOUT_MS));
   }
   reenviarCodigo(correo: string): Observable<AuthRespuesta> {
-    return this.http.post<AuthRespuesta>(`${this.apiUrl}/auth/reenviar-codigo`, { correo }).pipe(timeout(15000));
+    return this.http.post<AuthRespuesta>(`${this.apiUrl}/auth/reenviar-codigo`, { correo }).pipe(timeout(AUTH_REQUEST_TIMEOUT_MS));
   }
   cambiarRol(rol: RoleType): Observable<UsuarioRespuesta> {
     return defer(() => {

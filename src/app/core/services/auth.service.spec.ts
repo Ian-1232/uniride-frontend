@@ -75,6 +75,35 @@ describe('Real authentication contract (mock HTTP only)', () => {
     req.flush({ token: null, usuario: null, mensaje: 'Enviado' });
     expect(auth.isAuthenticated()).toBe(false);
   });
+  it.each([
+    { endpoint: '/api/auth/registro', send: (service: AuthService) => service.registro(registro) },
+    {
+      endpoint: '/api/auth/verificar',
+      send: (service: AuthService) => service.verificarCodigo({ correo: user.correo, codigo: '654321' }),
+    },
+    {
+      endpoint: '/api/auth/reenviar-codigo',
+      send: (service: AuthService) => service.reenviarCodigo(user.correo),
+    },
+  ])('times out $endpoint after 180 seconds', ({ endpoint, send }) => {
+    vi.useFakeTimers();
+    try {
+      const error = vi.fn();
+      send(auth).subscribe({ error });
+      const req = http.expectOne({ method: 'POST', url: endpoint });
+
+      vi.advanceTimersByTime(179_999);
+      expect(req.cancelled).toBe(false);
+      expect(error).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(req.cancelled).toBe(true);
+      expect(error).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'TimeoutError' }));
+      http.expectNone(endpoint);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('accepts a coherent successful login and remembers only the token', () => {
     const token = login(true);
     expect(auth.currentUser()?.iniciales).toBe('AT');
@@ -119,17 +148,28 @@ describe('Real authentication contract (mock HTTP only)', () => {
       expect(router.navigate).toHaveBeenCalledWith(['/auth/login']);
     } finally { vi.useRealTimers(); }
   });
-  it('recovers only after /me responds and shares concurrent validation', async () => {
-    const token = jwt(); localStorage.setItem('uniride_token', token);
-    const first = firstValueFrom(auth.restoreSession());
-    const second = firstValueFrom(auth.restoreSession());
-    expect(auth.isAuthenticated()).toBe(false);
-    const req = http.expectOne('/api/usuarios/me');
-    expect(req.request.headers.get('Authorization')).toBe(`Bearer ${token}`);
-    req.flush(user);
-    expect(await first).toBe(true); expect(await second).toBe(true);
-    expect(auth.currentRole()).toBe('PASAJERO');
-    expect(localStorage.getItem('uniride_token')).toBe(token);
+  it('recovers only after a delayed /me response and shares concurrent validation', async () => {
+    vi.useFakeTimers();
+    try {
+      const token = jwt();
+      localStorage.setItem('uniride_token', token);
+      const first = firstValueFrom(auth.restoreSession());
+      const second = firstValueFrom(auth.restoreSession());
+      const req = http.expectOne('/api/usuarios/me');
+      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${token}`);
+
+      vi.advanceTimersByTime(120_000);
+      expect(req.cancelled).toBe(false);
+      expect(auth.isAuthenticated()).toBe(false);
+
+      req.flush(user);
+      expect(await first).toBe(true);
+      expect(await second).toBe(true);
+      expect(auth.currentRole()).toBe('PASAJERO');
+      expect(localStorage.getItem('uniride_token')).toBe(token);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it.each([401, 403, 500])('clears recovered session when /me fails with %s', async status => {
     localStorage.setItem('uniride_token', jwt());

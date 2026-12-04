@@ -1,13 +1,14 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { of, throwError } from 'rxjs';
 import { LoginComponent } from './login';
 import { AuthService } from '../../../core/services/auth.service';
 import { AuthRespuesta } from '../../../core/models/auth.models';
 
 describe('LoginComponent (US02 - Iniciar Sesión)', () => {
+  let fixture: ComponentFixture<LoginComponent>;
   let component: LoginComponent;
   let authService: AuthService;
   let router: Router;
@@ -22,7 +23,7 @@ describe('LoginComponent (US02 - Iniciar Sesión)', () => {
       ]
     }).compileComponents();
 
-    const fixture = TestBed.createComponent(LoginComponent);
+    fixture = TestBed.createComponent(LoginComponent);
     component = fixture.componentInstance;
     authService = TestBed.inject(AuthService);
     router = TestBed.inject(Router);
@@ -130,5 +131,123 @@ describe('LoginComponent (US02 - Iniciar Sesión)', () => {
 
     expect(component.showErrorBanner).toBe(true);
     expect(component.errorMessage).toContain('Correo o contraseña incorrectos');
+  });
+
+  describe('cuando el servidor tarda en responder', () => {
+    const credentials = { correo: 'alumna@upc.edu.pe', contrasena: 'MoviUni2026!' };
+    const loginUrl = '/api/auth/login';
+    let http: HttpTestingController;
+    let page: HTMLElement;
+    let submitButton: HTMLButtonElement;
+
+    beforeEach(() => {
+      http = TestBed.inject(HttpTestingController);
+      page = fixture.nativeElement;
+      submitButton = page.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      component.loginForm.setValue({ ...credentials, recordarDispositivo: false });
+      fixture.detectChanges();
+      vi.spyOn(router, 'navigate').mockResolvedValue(true);
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      try {
+        http.verify();
+      } finally {
+        authService.clearSession();
+        vi.useRealTimers();
+      }
+    });
+
+    it('mantiene un solo POST en curso y acepta una respuesta válida tras 120 segundos', () => {
+      const status = page.querySelector('[role="status"]');
+      expect(status).not.toBeNull();
+      expect(status?.textContent?.trim()).toBe('');
+
+      component.onSubmit();
+      fixture.detectChanges();
+      const request = http.expectOne({ method: 'POST', url: loginUrl });
+      expect(request.request.body).toEqual(credentials);
+      expect(submitButton.disabled).toBe(true);
+
+      vi.advanceTimersByTime(14_999);
+      fixture.detectChanges();
+      expect(status?.textContent?.trim()).toBe('');
+
+      vi.advanceTimersByTime(1);
+      fixture.detectChanges();
+      expect(status?.textContent).toContain('El servidor podría estar iniciándose. Tu solicitud sigue en curso.');
+
+      component.onSubmit();
+      vi.advanceTimersByTime(105_000);
+      fixture.detectChanges();
+      http.expectNone(loginUrl);
+      expect(request.cancelled).toBe(false);
+      expect(submitButton.disabled).toBe(true);
+      expect(router.navigate).not.toHaveBeenCalled();
+
+      const exp = Math.floor(Date.now() / 1000) + 3600;
+      const token = `${btoa('{"alg":"HS256"}')}.${btoa(JSON.stringify({ exp }))}.signature`;
+      request.flush({
+        token,
+        mensaje: 'Inicio de sesión exitoso',
+        usuario: {
+          id: 7,
+          correo: credentials.correo,
+          nombre: 'Ana',
+          rol: 'PASAJERO',
+          cuentaVerificada: true,
+        },
+      });
+      fixture.detectChanges();
+
+      expect(authService.isAuthenticated()).toBe(true);
+      expect(status?.textContent?.trim()).toBe('');
+      expect(submitButton.disabled).toBe(false);
+      expect(router.navigate).toHaveBeenCalledExactlyOnceWith(['/pasajero/dashboard']);
+    });
+
+    it('cancela el POST al llegar a 180 segundos y permite reintentar manualmente', () => {
+      component.onSubmit();
+      const request = http.expectOne({ method: 'POST', url: loginUrl });
+
+      vi.advanceTimersByTime(179_999);
+      fixture.detectChanges();
+      expect(request.cancelled).toBe(false);
+      expect(submitButton.disabled).toBe(true);
+
+      vi.advanceTimersByTime(1);
+      fixture.detectChanges();
+      expect(request.cancelled).toBe(true);
+      expect(page.querySelector('[role="status"]')?.textContent?.trim()).toBe('');
+      expect(page.querySelector('.error-alert')?.textContent).toContain(
+        'El servidor tardó demasiado en responder. Intenta iniciar sesión nuevamente.',
+      );
+      expect(submitButton.disabled).toBe(false);
+      expect(router.navigate).not.toHaveBeenCalled();
+      http.expectNone(loginUrl);
+
+      component.onSubmit();
+      fixture.detectChanges();
+      expect(page.querySelector('.error-alert')).toBeNull();
+      http.expectOne({ method: 'POST', url: loginUrl }).flush(
+        { mensaje: 'Correo o contraseña incorrectos' },
+        { status: 401, statusText: 'Unauthorized' },
+      );
+    });
+
+    it('cancela la solicitud y el aviso diferido al destruir la vista', () => {
+      component.onSubmit();
+      const request = http.expectOne({ method: 'POST', url: loginUrl });
+      fixture.destroy();
+
+      expect(request.cancelled).toBe(true);
+      vi.advanceTimersByTime(180_000);
+      expect(component.isLoading()).toBe(false);
+      expect(component.showWaitingMessage()).toBe(false);
+      expect(component.showErrorBanner).toBe(false);
+      expect(router.navigate).not.toHaveBeenCalled();
+      http.expectNone(loginUrl);
+    });
   });
 });
