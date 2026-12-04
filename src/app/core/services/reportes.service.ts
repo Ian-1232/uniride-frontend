@@ -1,5 +1,6 @@
 import { inject, Injectable } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
+import { timeout } from 'rxjs';
 import { HistoryExportFilters, localIsoDate } from '../models/exportar-historial.models';
 import { environment } from '../../../environments/environment';
 import {
@@ -25,12 +26,16 @@ export class ReportesService {
 
   exportarHistorial(filters: HistoryExportFilters) {
     let params = new HttpParams().set('tipo', filters.tipo);
-    if (filters.desde) params = params.set('desde', localIsoDate(filters.desde));
-    if (filters.hasta) params = params.set('hasta', localIsoDate(filters.hasta));
-    return this.http.get(`${environment.apiUrl}/historial/pdf`, {
-      params,
-      responseType: 'blob',
-      observe: 'response',
-    });
+    for (const clave of ['desde', 'hasta'] as const) {
+      const fecha = filters[clave];
+      if (fecha) params = params.set(clave, fecha instanceof Date ? localIsoDate(fecha) : fecha);
+    }
+    return this.http
+      .get(`${environment.apiUrl}/historial/pdf`, {
+        params,
+        responseType: 'blob',
+        observe: 'response',
+      })
+      .pipe(timeout(30_000));
   }
 }

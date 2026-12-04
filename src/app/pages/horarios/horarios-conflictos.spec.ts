@@ -1,5 +1,6 @@
 import { FormControl } from '@angular/forms';
-import { agruparCursos, conflictosImportacion, cursosSuperpuestos } from './horarios-conflictos';
+import { conflictosImportacion, cursosSuperpuestos } from './horarios-conflictos';
+import { agruparCursos } from '../../core/models/horarios.models';
 import { dentroDeFranja, rangoCurso } from '../../core/models/horarios.models';
 import { ARCHIVO_TEST, CURSO_TEST } from './horarios.testing';
 

@@ -1,0 +1,513 @@
+<article class="asistente-page">
+  <header class="asistente-heading">
+    <p class="breadcrumb">Ayuda / Asistente IA</p>
+    <h1>Asistente UniRide</h1>
+    <p>Resuelve dudas sobre rutas, viajes, compensaciones y el uso de la plataforma.</p>
+  </header>
+
+  <section class="chat-card" aria-labelledby="asistente-titulo">
+    <header class="chat-header">
+      <span class="avatar" aria-hidden="true">IA</span>
+      <div class="chat-identidad">
+        <h2 id="asistente-titulo">Asistente UniRide</h2>
+        <div class="chat-estado" role="status">
+          <span
+            class="ur-status"
+            [class.ur-status--success]="estadoAsistente() === 'En línea'"
+            [class.ur-status--warning]="estadoAsistente() === 'Necesita atención'"
+            >{{ estadoAsistente() }}</span
+          >
+        </div>
+      </div>
+      @if (mensajes().length) {
+        <button
+          type="button"
+          class="ur-button ur-button--secondary ur-button--compact"
+          [disabled]="solicitandoPermiso()"
+          (click)="nuevaConversacion()"
+        >
+          Nueva conversación
+        </button>
+      }
+    </header>
+
+    <div
+      class="mensajes"
+      #lista
+      role="log"
+      aria-live="polite"
+      aria-relevant="additions"
+      [attr.aria-busy]="ocupado()"
+    >
+      @if (!mensajes().length && !enviando()) {
+        <div class="estado-vacio">
+          <span class="avatar avatar--grande" aria-hidden="true">IA</span>
+          <h2>¿En qué puedo ayudarte{{ nombre() ? ', ' + nombre() : '' }}?</h2>
+          <p>Pregúntame sobre rutas, viajes, compensaciones o cómo usar UniRide.</p>
+          <div class="sugerencias" aria-label="Sugerencias">
+            @for (sugerencia of sugerencias(); track sugerencia) {
+              <button type="button" class="sugerencia" (click)="sugerir(sugerencia)">
+                {{ sugerencia }}
+              </button>
+            }
+          </div>
+          <p class="ur-caption">
+            Usa el micrófono para hablar o escribe tu consulta en el campo inferior.
+          </p>
+        </div>
+      }
+
+      @for (chat of mensajes(); track chat.id) {
+        <div
+          class="mensaje"
+          [class.mensaje--usuario]="chat.autor === 'usuario'"
+          [class.mensaje--asistente]="chat.autor === 'asistente'"
+          [attr.data-mensaje-id]="chat.id"
+        >
+          @if (chat.autor === 'asistente') {
+            <span class="avatar" aria-hidden="true">IA</span>
+          }
+          <div class="burbuja" [class.burbuja--horario]="chat.horarios.length">
+            <span class="sr-only">{{ chat.autor === 'usuario' ? 'Tú' : 'Asistente' }}:</span>
+            <p>{{ chat.texto }}</p>
+
+            @if (chat.advertencia; as aviso) {
+              <p class="ur-message ur-message--warning">{{ aviso.mensaje }}</p>
+            }
+
+            @if (chat.detalleOperacion) {
+              <p
+                class="ur-message"
+                [class.ur-message--success]="chat.tonoOperacion === 'success'"
+                [class.ur-message--warning]="chat.tonoOperacion === 'warning'"
+                [class.ur-message--danger]="chat.tonoOperacion === 'danger'"
+              >
+                {{ chat.detalleOperacion }}
+              </p>
+            }
+
+            @if (chat.confirmacion; as confirmacion) {
+              @if (estadoTarjeta(chat); as estado) {
+                <div class="confirmacion">
+                  <p class="ur-label">
+                    {{ estado === 'PENDIENTE' ? 'Confirmación pendiente' : 'Confirmación' }}
+                  </p>
+                  <p>{{ confirmacion.resumen }}</p>
+                  @if (estado === 'PENDIENTE') {
+                    <p class="ur-caption">Caduca a las {{ horaCaduca(confirmacion.expira) }}</p>
+                    <p class="ur-caption">Di «sí» para confirmar o «no» para cancelar.</p>
+                    <div class="confirmacion-acciones">
+                      <button
+                        type="button"
+                        class="ur-button ur-button--compact"
+                        [disabled]="ocupado()"
+                        (click)="decidir(chat, true)"
+                      >
+                        Confirmar
+                      </button>
+                      <button
+                        type="button"
+                        class="ur-button ur-button--secondary ur-button--compact"
+                        [disabled]="ocupado()"
+                        (click)="decidir(chat, false)"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  } @else {
+                    <p class="ur-caption">Estado: {{ etiquetaResolucion(estado) }}</p>
+                    @if (confirmacion.resultado?.detalle; as detalle) {
+                      <p>{{ detalle }}</p>
+                    }
+                    @if (
+                      estado === 'ANTERIOR' ||
+                      estado === 'PENDIENTE_ANTERIOR' ||
+                      estado === 'RECHAZADA' ||
+                      estado === 'RESULTADO_INCIERTO' ||
+                      estado === 'ACLARACION_REQUERIDA'
+                    ) {
+                      <button
+                        type="button"
+                        class="ur-button ur-button--secondary ur-button--compact"
+                        [disabled]="ocupado()"
+                        (click)="consultarEstado(confirmacion.id)"
+                      >
+                        {{
+                          consultando() === confirmacion.id ? 'Consultando…' : 'Consultar estado'
+                        }}
+                      </button>
+                    }
+                  }
+                </div>
+              }
+            }
+
+            @for (pdf of chat.pdfs; track pdf) {
+              <section class="tarjeta pdf" aria-label="Historial de viajes">
+                <div class="pdf-encabezado">
+                  <mat-icon aria-hidden="true">picture_as_pdf</mat-icon>
+                  <div>
+                    <h3>Historial de viajes</h3>
+                    <p class="ur-caption">{{ pdf.datos.nombreArchivo }}</p>
+                  </div>
+                </div>
+                <p class="ur-caption">{{ pdf.datos.periodo }} · {{ rolesPdf[pdf.datos.tipo] }}</p>
+                <div class="paginacion">
+                  <button
+                    type="button"
+                    class="ur-button"
+                    [attr.aria-busy]="pdf.estado().state === 'preparando'"
+                    [disabled]="pdf.estado().state === 'preparando' || cambiandoRol()"
+                    (click)="descargarPdf(chat, pdf)"
+                  >
+                    Descargar PDF
+                  </button>
+                  <p class="ur-caption" role="status">
+                    <strong>{{ estadosPdf[pdf.estado().state] }}</strong>
+                    @if (pdf.estado().message) {
+                      <span> {{ pdf.estado().message }}</span>
+                    }
+                  </p>
+                </div>
+              </section>
+            }
+
+            @for (tarjeta of chat.horarios; track tarjeta) {
+              @let horario = tarjeta();
+              <section class="tarjeta horario" aria-label="Horario académico">
+                <h3>{{ horario.ampliado ? 'Semana completa' : 'Horario académico' }}</h3>
+                @if (horario.pagina; as pagina) {
+                  @if (pagina.hayMas || pagina.pagina > 0) {
+                    <p class="ur-caption">
+                      Mostrando {{ horario.cursos.length }} de {{ pagina.total }} cursos de la
+                      consulta.
+                    </p>
+                  }
+                } @else if (!horario.ampliado) {
+                  <p class="ur-message ur-message--warning">
+                    No se pudo verificar si la consulta incluye todos los cursos.
+                  </p>
+                }
+                @if (horario.omitidos) {
+                  <p class="ur-message ur-message--warning">
+                    Algunos cursos no pudieron representarse por datos inválidos o duplicados.
+                  </p>
+                }
+                @if (horario.cursos.length) {
+                  <app-horario-semanal [cursos]="horario.cursos" />
+                } @else if (!horario.omitidos) {
+                  <p>
+                    {{
+                      horario.ampliado
+                        ? 'Aún no tienes cursos registrados en tu horario académico.'
+                        : 'No hay cursos para esta consulta de horario.'
+                    }}
+                  </p>
+                }
+                @if (
+                  !horario.ampliado &&
+                  (!horario.pagina || horario.pagina.hayMas || horario.pagina.pagina > 0)
+                ) {
+                  <button
+                    type="button"
+                    class="ur-button ur-button--secondary semana-completa"
+                    [disabled]="!!cargandoHorario() || cambiandoRol()"
+                    [attr.aria-busy]="cargandoHorario() === tarjeta"
+                    (click)="verSemanaCompleta(chat, tarjeta)"
+                  >
+                    Ver semana completa
+                  </button>
+                  <div role="status">
+                    @if (cargandoHorario() === tarjeta) {
+                      <p class="ur-caption">Cargando semana completa…</p>
+                    }
+                    @if (horario.error) {
+                      <p class="ur-message ur-message--danger">{{ horario.error }}</p>
+                    }
+                  </div>
+                }
+              </section>
+            }
+
+            @for (grupo of chat.viajes; track $index) {
+              <section class="resultado-grupo" aria-label="Viajes encontrados">
+                <p class="ur-label">Viajes</p>
+                <ul class="resultados">
+                  @for (viaje of grupo.items; track $index) {
+                    <li class="tarjeta">
+                      <div class="tarjeta-cabecera">
+                        <strong>{{ viaje.origen }} → {{ viaje.destino }}</strong>
+                        @if (estadoVisible(viaje); as estado) {
+                          <span
+                            class="ur-status"
+                            [class.ur-status--success]="tonoViaje(estado) === 'success'"
+                            [class.ur-status--warning]="tonoViaje(estado) === 'warning'"
+                            [class.ur-status--danger]="tonoViaje(estado) === 'danger'"
+                            [class.ur-status--info]="tonoViaje(estado) === 'info'"
+                          >
+                            {{ etiquetaViaje(estado) }}
+                          </span>
+                        }
+                      </div>
+                      @if (metaViaje(viaje); as meta) {
+                        <p class="ur-caption">{{ meta }}</p>
+                      }
+                      @if (viaje.conductorNombre) {
+                        <p class="ur-caption">Conductor: {{ viaje.conductorNombre }}</p>
+                      }
+                      @if (viaje.capacidadMaxima != null) {
+                        <p class="ur-caption">Capacidad: {{ viaje.capacidadMaxima }}</p>
+                      }
+                      @if (viaje.puntosReferencia) {
+                        <p class="ur-caption">Referencias: {{ viaje.puntosReferencia }}</p>
+                      }
+                    </li>
+                  }
+                </ul>
+                @if (grupo.paginacion; as paginacion) {
+                  <ng-container
+                    *ngTemplateOutlet="
+                      paginaResultados;
+                      context: { $implicit: paginacion, id: chat.id }
+                    "
+                  />
+                }
+              </section>
+            }
+
+            @for (grupo of chat.rutas; track $index) {
+              <section class="resultado-grupo" aria-label="Rutas encontradas">
+                <p class="ur-label">Rutas</p>
+                <ul class="resultados">
+                  @for (ruta of grupo.items; track $index) {
+                    <li class="tarjeta">
+                      <div class="tarjeta-cabecera">
+                        <strong>{{ ruta.origen }} → {{ ruta.destino }}</strong>
+                        <span
+                          class="ur-status"
+                          [class.ur-status--success]="tonoRuta(ruta.estado) === 'success'"
+                          [class.ur-status--warning]="tonoRuta(ruta.estado) === 'warning'"
+                          [class.ur-status--danger]="tonoRuta(ruta.estado) === 'danger'"
+                          [class.ur-status--info]="tonoRuta(ruta.estado) === 'info'"
+                        >
+                          {{ etiquetaRuta(ruta.estado) }}
+                        </span>
+                      </div>
+                      <p class="ur-caption">
+                        Capacidad: {{ ruta.capacidadMaxima ?? '—' }} ·
+                        {{ ruta.puntosReferencia || 'Sin puntos de referencia' }}
+                      </p>
+                      @if (ruta.zonasSinParada) {
+                        <p class="ur-caption">Sin parada: {{ ruta.zonasSinParada }}</p>
+                      }
+                    </li>
+                  }
+                </ul>
+                @if (grupo.paginacion; as paginacion) {
+                  <ng-container
+                    *ngTemplateOutlet="
+                      paginaResultados;
+                      context: { $implicit: paginacion, id: chat.id }
+                    "
+                  />
+                }
+              </section>
+            }
+
+            @for (grupo of chat.metodos; track $index) {
+              <section class="resultado-grupo" aria-label="Métodos de compensación">
+                <p class="ur-label">Métodos de compensación</p>
+                <ul class="resultados">
+                  @for (metodo of grupo.items; track $index) {
+                    <li class="tarjeta">
+                      <div class="tarjeta-cabecera">
+                        <strong>{{ etiquetaTipo(metodo.tipo) }}</strong>
+                        <span class="ur-status" [class.ur-status--success]="metodo.activo">
+                          {{ metodo.activo ? 'Activo' : 'Inactivo' }}
+                        </span>
+                      </div>
+                      <p class="ur-caption">{{ metodo.descripcion }}</p>
+                    </li>
+                  }
+                </ul>
+                @if (grupo.paginacion; as paginacion) {
+                  <ng-container
+                    *ngTemplateOutlet="
+                      paginaResultados;
+                      context: { $implicit: paginacion, id: chat.id }
+                    "
+                  />
+                }
+              </section>
+            }
+
+            @if (aclaracionActiva(); as aclaracion) {
+              @if (aclaracion.mensajeId === chat.id) {
+                @if (aclaracion.incierta) {
+                  <p class="ur-message ur-message--warning">
+                    Resultado incierto. Revisa la solicitud antes de repetirla.
+                  </p>
+                }
+                <div [hidden]="aclaracion.oculta" [id]="'formulario-' + chat.id">
+                  <app-formulario-aclaracion
+                    [especificacion]="aclaracion.especificacion"
+                    [prefijo]="'aclaracion-' + chat.id"
+                    [ocupado]="ocupado() || !!aclaracion.incierta"
+                    [enviando]="enviandoDatos()"
+                    [reintento]="!!aclaracion.corregir"
+                    (enviarDatos)="enviarAclaracion(chat.id, $event)"
+                  />
+                </div>
+                <button
+                  type="button"
+                  class="ur-button ur-button--secondary ur-button--compact alternar-aclaracion"
+                  [attr.aria-expanded]="!aclaracion.oculta"
+                  [attr.aria-controls]="'formulario-' + chat.id"
+                  [disabled]="ocupado()"
+                  (click)="alternarAclaracion(chat.id)"
+                >
+                  {{ aclaracion.oculta ? 'Mostrar formulario' : 'Ocultar formulario' }}
+                </button>
+              }
+            }
+            @if (chat.datosEnviados) {
+              <p class="ur-caption datos-enviados">Datos enviados</p>
+            }
+            <span class="hora">{{ chat.hora }}</span>
+          </div>
+        </div>
+      }
+
+      @if (enviando()) {
+        <div class="mensaje mensaje--asistente">
+          <span class="avatar" aria-hidden="true">IA</span>
+          <div class="burbuja escribiendo" aria-hidden="true">{{ estadoAsistente() }}</div>
+        </div>
+      }
+    </div>
+
+    @if (error(); as errorEnvio) {
+      <div class="error-envio" role="alert">
+        <p>{{ errorEnvio }}</p>
+        @if (pendiente()) {
+          <button
+            type="button"
+            class="ur-button ur-button--secondary ur-button--compact"
+            [disabled]="ocupado()"
+            (click)="reintentar()"
+          >
+            Reintentar
+          </button>
+        }
+      </div>
+    }
+
+    <form class="composer" aria-label="Chat de texto" (submit)="enviarDesdeFormulario($event)">
+      @if (vozError(); as errorVoz) {
+        <p class="voz-aviso" role="alert">{{ errorVoz }}</p>
+      }
+
+      @if (grabando()) {
+        <div class="voz-estado" role="status">
+          <span class="voz-punto" aria-hidden="true"></span>
+          <span>Escuchando…</span>
+          <span aria-hidden="true">{{ duracionTexto() }}</span>
+          <span class="ur-caption">Máximo 30 segundos</span>
+          <button
+            type="button"
+            class="ur-button ur-button--secondary ur-button--compact"
+            (click)="cancelarVoz()"
+          >
+            Cancelar
+          </button>
+        </div>
+      } @else if (solicitandoPermiso()) {
+        <p class="voz-estado" role="status">Permite el micrófono para usar la voz.</p>
+      } @else if (transcribiendo()) {
+        <p class="voz-estado" role="status">Transcribiendo…</p>
+      } @else if (voz.hablando()) {
+        <div class="voz-estado" role="status">
+          <span>Leyendo la respuesta…</span>
+          <button
+            type="button"
+            class="ur-button ur-button--secondary ur-button--compact"
+            (click)="voz.detenerVoz()"
+          >
+            Detener voz
+          </button>
+        </div>
+      }
+
+      <div class="composer-row">
+        <textarea
+          #entrada
+          [formControl]="mensaje"
+          rows="1"
+          maxlength="1000"
+          aria-label="Escribe tu consulta"
+          placeholder="Escribe tu consulta…"
+          (keydown)="alPresionarEnter($event)"
+        ></textarea>
+        <button
+          type="button"
+          class="composer-mic"
+          [class.composer-mic--grabando]="grabando()"
+          [attr.aria-pressed]="grabando()"
+          [attr.aria-label]="grabando() ? 'Detener grabación y enviar' : 'Grabar mensaje de voz'"
+          [disabled]="chatProcesando() || solicitandoPermiso()"
+          (click)="alternarMicrofono()"
+        >
+          @if (grabando()) {
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" />
+            </svg>
+          } @else {
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path
+                d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm-7-3a7 7 0 0 0 14 0M12 18v4M8 22h8"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          }
+          <span class="composer-mic-texto">{{ grabando() ? 'Detener' : 'Hablar' }}</span>
+        </button>
+        <button type="submit" class="ur-button" [disabled]="ocupado() || !mensaje.value.trim()">
+          Enviar
+        </button>
+      </div>
+      <div class="composer-ayuda">
+        <span>
+          El asistente puede cometer errores. El audio se envía a Groq para transcribirse.
+        </span>
+        <label class="voz-preferencia">
+          <input type="checkbox" [checked]="voz.vozAlta()" (change)="alternarVozAlta()" />
+          Responder en voz alta
+        </label>
+        <span class="atajo">Enter para enviar · Shift + Enter para salto de línea</span>
+      </div>
+    </form>
+  </section>
+</article>
+
+<ng-template #paginaResultados let-paginacion let-id="id">
+  <div class="paginacion">
+    <span class="ur-caption">
+      Página {{ paginacion.pagina + 1 }} · {{ paginacion.mostrados }} de
+      {{ paginacion.total }} resultados
+    </span>
+    @if (paginacion.hayMas && mensajePaginable() === id) {
+      <button
+        type="button"
+        class="ur-button ur-button--secondary ur-button--compact"
+        [disabled]="ocupado()"
+        (click)="siguientePagina(id)"
+      >
+        Ver más
+      </button>
+    }
+  </div>
+</ng-template>

@@ -11,7 +11,7 @@ import { ReportesService } from '../../../core/services/reportes.service';
 import { routes } from '../../../app.routes';
 import { ExportarHistorial } from './exportar-historial';
 import { localIsoDate } from '../../../core/models/exportar-historial.models';
-import { pdfFilename } from './historial-pdf';
+import { pdfFilename } from '../shared/historial-pdf';
 
 describe('US22 export integration (mock HTTP and browser downloads)', () => {
   let http: HttpTestingController;

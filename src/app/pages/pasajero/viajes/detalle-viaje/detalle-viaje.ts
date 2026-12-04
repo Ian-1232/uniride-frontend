@@ -17,10 +17,6 @@ import {
 } from '../../../../core/models/viajes.models';
 import { pasajeroError } from '../shared/pasajero-query';
 import { segundosParaSalida } from '../../../../core/models/coordinacion.models';
-import {
-  CancelacionViajeResultado,
-  CancelarViajeDialog,
-} from './cancelar-viaje-dialog/cancelar-viaje-dialog';
 import { UnirseViajeDialog } from './unirse-viaje-dialog/unirse-viaje-dialog';
 import {
   CancelacionResultado,
@@ -69,18 +65,18 @@ export class DetalleViaje {
       this.viaje()?.estado === 'PROGRAMADO' &&
       !['PENDIENTE', 'ACEPTADA'].includes(this.solicitud()?.estado ?? ''),
   );
-  protected readonly canCancel = computed(
-    () => this.verified() && !this.readonlyHistory() && this.solicitud()?.estado === 'PENDIENTE',
-  );
-  protected readonly canCancelTrip = computed(
-    () =>
+  protected canCancel(): boolean {
+    const viaje = this.viaje();
+    const estado = this.solicitud()?.estado;
+    return (
       this.verified() &&
       !this.readonlyHistory() &&
-      this.solicitud()?.estado === 'ACEPTADA' &&
-      (this.viaje()?.estado === null || this.viaje()?.estado === 'PROGRAMADO') &&
-      !!this.viaje() &&
-      segundosParaSalida(this.viaje()!) >= 0,
-  );
+      !!viaje &&
+      (viaje.estado === null || viaje.estado === 'PROGRAMADO') &&
+      (estado === 'PENDIENTE' || estado === 'ACEPTADA') &&
+      segundosParaSalida(viaje) > 0
+    );
+  }
   constructor() {
     this.route.paramMap
       .pipe(
@@ -191,47 +187,31 @@ export class DetalleViaje {
   }
   protected cancelRequest(): void {
     if (!this.canCancel() || this.dialogOpen()) return;
+    const solicitud = this.solicitud()!;
     const ref = this.dialog.open<CancelarSolicitudDialog, SolicitudRespuesta, CancelacionResultado>(
       CancelarSolicitudDialog,
-      { width: '608px', maxWidth: '96vw', data: this.solicitud()! },
+      { width: '608px', maxWidth: '96vw', data: solicitud },
     );
     this.watch(ref, (result) => {
-      if (result?.solicitud || result?.refrescar) {
-        if (result.solicitud) this.notice.set('Solicitud cancelada correctamente.');
-        if (result.solicitud) this.afterMutation(result.solicitud);
-        else this.refresh();
-      }
-    });
-  }
-  protected cancelTrip(): void {
-    if (!this.canCancelTrip() || this.dialogOpen()) return;
-    const solicitud = this.solicitud()!;
-    const trip = this.viaje()!;
-    const ref = this.dialog.open<CancelarViajeDialog, ViajeVista, CancelacionViajeResultado>(
-      CancelarViajeDialog,
-      { width: '608px', maxWidth: '96vw', data: trip },
-    );
-    this.watch(ref, (result) => {
-      if (result?.viaje) {
-        // El PUT devuelve el estado del viaje. La solicitud se vuelve a consultar;
-        // no se simula su cancelación ni se conserva el filtro ACEPTADA de origen.
-        this.context.set({
-          viaje: { ...trip, estado: result.viaje.estado },
-          solicitud,
-          consulta: { historial: false, page: 0, size: 100 },
-        });
-        this.notice.set(result.viaje.mensaje || 'Viaje cancelado.');
-        this.refresh();
+      if (result?.solicitud) {
+        this.notice.set(
+          solicitud.estado === 'ACEPTADA'
+            ? 'Participación cancelada correctamente.'
+            : 'Solicitud cancelada correctamente.',
+        );
+        this.afterMutation(result.solicitud);
       } else if (result?.refrescar) this.refresh();
     });
   }
   private afterMutation(solicitud: SolicitudRespuesta) {
     this.confirmedMutation = solicitud;
-    this.context.set({
+    const context: ContextoViaje = {
       viaje: this.viaje()!,
       solicitud,
       consulta: { historial: false, page: 0, size: 100 },
-    });
+    };
+    this.context.set(context);
+    this.navigation.seleccionar(context);
     this.refresh();
   }
   private watch<C, R>(ref: MatDialogRef<C, R>, next: (result: R | undefined) => void) {

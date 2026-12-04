@@ -408,7 +408,7 @@ describe('Módulo 4 con el backend original', () => {
     expect(f.nativeElement.textContent).toContain('El identificador del viaje no es válido');
   });
 
-  it('permite al pasajero aceptado cancelar todo el viaje con su JWT', async () => {
+  it('permite al pasajero cancelar su participación aceptada con su JWT', async () => {
     autenticar('PASAJERO');
     const h = await RouterTestingHarness.create('/pasajero/viajes/74');
     http
@@ -418,19 +418,15 @@ describe('Módulo 4 con el backend original', () => {
         mensaje: null,
       });
     h.detectChanges();
-    boton(h.routeNativeElement!, 'Cancelar viaje completo').click();
+    boton(h.routeNativeElement!, 'Cancelar participación').click();
     await h.fixture.whenStable();
     const dialogo = document.querySelector('mat-dialog-container') as HTMLElement;
-    expect(dialogo.textContent).toContain('todos los pasajeros');
-    boton(dialogo, 'Sí, cancelar viaje completo').click();
-    const put = http.expectOne('/api/viajes/74/cancelar');
+    expect(dialogo.textContent).toContain('Se liberará tu cupo y el viaje continuará programado.');
+    boton(dialogo, 'Confirmar cancelación').click();
+    const put = http.expectOne('/api/solicitudes/308/cancelar');
     expect(put.request.headers.get('Authorization')).toBe(`Bearer ${token}`);
-    put.flush({
-      ...VIAJE,
-      estado: 'CANCELADO',
-      pasajeros: 0,
-      mensaje: 'Viaje cancelado sin penalidad',
-    });
+    expect(put.request.method).toBe('PUT');
+    put.flush({ ...SOLICITUD, estado: 'CANCELADA' });
     await h.fixture.whenStable();
     http
       .expectOne((r) => r.url === '/api/solicitudes/resumen')
@@ -439,10 +435,10 @@ describe('Módulo 4 con el backend original', () => {
         mensaje: null,
       });
     h.detectChanges();
-    expect(h.routeNativeElement?.textContent).toContain('Viaje cancelado sin penalidad');
+    expect(h.routeNativeElement?.textContent).toContain('Participación cancelada correctamente.');
     expect(h.routeNativeElement?.textContent).toContain('Cancelada');
     http.expectNone((r) => r.url.startsWith('/api/rutas'));
-    http.expectNone('/api/solicitudes/308/cancelar');
+    http.expectNone('/api/viajes/74/cancelar');
   });
 
   it('conserva el diálogo y muestra el conflicto si el viaje del pasajero ya inició', async () => {
@@ -455,19 +451,24 @@ describe('Módulo 4 con el backend original', () => {
         mensaje: null,
       });
     h.detectChanges();
-    boton(h.routeNativeElement!, 'Cancelar viaje completo').click();
+    boton(h.routeNativeElement!, 'Cancelar participación').click();
     await h.fixture.whenStable();
     const dialogo = document.querySelector('mat-dialog-container') as HTMLElement;
-    boton(dialogo, 'Sí, cancelar viaje completo').click();
+    boton(dialogo, 'Confirmar cancelación').click();
     http
-      .expectOne('/api/viajes/74/cancelar')
+      .expectOne('/api/solicitudes/308/cancelar')
       .flush(
-        { mensaje: 'El viaje no puede cancelarse; estado actual: EN_PROGRESO' },
+        { mensaje: 'El viaje ya no está activo; estado actual: EN_PROGRESO' },
         { status: 409, statusText: 'Conflict' },
       );
     await h.fixture.whenStable();
-    expect(dialogo.querySelector('[role="alert"]')?.textContent).toContain('EN_PROGRESO');
-    expect(boton(dialogo, 'Actualizar datos')).toBeTruthy();
-    expect(h.routeNativeElement?.textContent).not.toContain('Viaje cancelado sin penalidad');
+    expect(dialogo.querySelector('[role="alert"]')?.textContent).toContain(
+      'La solicitud o el viaje ya no admite esta operación.',
+    );
+    expect(boton(dialogo, 'Confirmar cancelación')).toBeTruthy();
+    http.expectNone('/api/viajes/74/cancelar');
+    expect(h.routeNativeElement?.textContent).not.toContain(
+      'Participación cancelada correctamente.',
+    );
   });
 });
