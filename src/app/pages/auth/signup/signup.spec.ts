@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { of, throwError, Subject } from 'rxjs';
 import { SignupComponent } from './signup';
 import { AuthService } from '../../../core/services/auth.service';
@@ -90,6 +90,31 @@ describe('SignupComponent (US01 - Registro & US03 - Selección de Rol)', () => {
     pending.error({ status: 400, error: { mensaje: 'Código incorrecto' } });
     expect(component.isVerifying).toBe(false);
     expect(component.otpError).toBe('Código incorrecto');
+  });
+
+  it.each([
+    ['submitRegistro', '/api/auth/registro'],
+    ['verificarOtp', '/api/auth/verificar'],
+    ['reenviarCodigo', '/api/auth/reenviar-codigo'],
+  ] as const)('cancels the pending %s request when leaving the page', (submit, url) => {
+    component.signupForm.setValue({
+      nombre: 'Ana',
+      apellidos: 'Torres',
+      telefono: '987654321',
+      correo: 'ana@upc.edu.pe',
+      contrasena: 'Password1!',
+      rol: 'PASAJERO',
+      aceptaTerminos: true,
+    });
+    component.otpDigits = ['6', '5', '4', '3', '2', '1'];
+
+    component[submit]();
+    const http = TestBed.inject(HttpTestingController);
+    const request = http.expectOne({ method: 'POST', url });
+    fixture.destroy();
+
+    expect(request.cancelled).toBe(true);
+    http.verify();
   });
 
   it('debe cambiar de rol entre CONDUCTOR y PASAJERO (US03)', () => {
